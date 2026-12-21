@@ -104,7 +104,7 @@ class BitRadarWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_speed_dl, View.GONE)
                     views.setViewVisibility(R.id.widget_speed_ul, View.VISIBLE)
                 }
-                StatusBarSpeedMode.BOTH -> {
+                StatusBarSpeedMode.BOTH, StatusBarSpeedMode.TOTAL_FACTORY -> {
                     views.setViewVisibility(R.id.widget_speed_dl, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_speed_ul, View.VISIBLE)
                 }
@@ -115,7 +115,6 @@ class BitRadarWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_speed_dl, dlColor)
             views.setTextColor(R.id.widget_speed_ul, ulColor)
 
-            // بخش آمار هسته اندروید در ویجت
             val scopeName = DisplayConfigManager.widgetScopeLabel(displayCfg.widgetCoreScope, lang)
             val coreTitle = if (isFa) "هسته ($scopeName)" else "Core ($scopeName)"
             val coreTotal = UnitFormatter.formatBytes(displayCfg.readWidgetCoreTotal(), volUnit, lang, false)
@@ -129,7 +128,6 @@ class BitRadarWidgetProvider : AppWidgetProvider() {
                 if (isFa) "و: $coreW | د: $coreM" else "W: $coreW | M: $coreM"
             )
 
-            // بخش شمارنده دستی قابل ریست در ویجت
             if (displayCfg.widgetShowManual) {
                 views.setViewVisibility(R.id.widget_manual_box, View.VISIBLE)
                 val manTotal = UnitFormatter.formatBytes(displayCfg.readWidgetManualTotal(), volUnit, lang, false)
@@ -148,7 +146,6 @@ class BitRadarWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_manual_box, View.GONE)
             }
 
-            // لمس ویجت برای باز کردن برنامه
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             } else {
@@ -160,7 +157,6 @@ class BitRadarWidgetProvider : AppWidgetProvider() {
             val openPi = PendingIntent.getActivity(context, 101, openIntent, flags)
             views.setOnClickPendingIntent(R.id.widget_root, openPi)
 
-            // لمس دکمه بروزرسانی روی ویجت
             val refreshIntent = Intent(context, BitRadarWidgetProvider::class.java).apply {
                 action = ACTION_WIDGET_REFRESH
             }
