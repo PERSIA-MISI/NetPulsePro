@@ -10,7 +10,7 @@ object UnitFormatter {
         lang: AppLanguage,
         isSpeed: Boolean = false
     ): String {
-        val safeBytes = if (bytes < 0L) 00 else bytes.toDouble()
+        val safeBytes = if (bytes < 0L) 0.0 else bytes.toDouble()
         val isFa = lang == AppLanguage.FA
 
         val (value, label) = when (unit) {
