@@ -171,6 +171,7 @@ private fun BitRadarRootApp(
     var statusBarMode by remember { mutableStateOf(displayConfig.statusBarMode) }
     var statusBarColor by remember { mutableStateOf(displayConfig.statusBarColor) }
     var floatingOverlayEnabled by remember { mutableStateOf(TrafficMonitorService.isFloatingOverlayEnabled(context)) }
+    var floatingSpeedSize by remember { mutableStateOf(displayConfig.floatingSpeedSize) }
     var refreshInterval by remember { mutableStateOf(displayConfig.refreshInterval) }
     var widgetCoreScope by remember { mutableStateOf(displayConfig.widgetCoreScope) }
     var widgetShowManual by remember { mutableStateOf(displayConfig.widgetShowManual) }
@@ -435,6 +436,12 @@ private fun BitRadarRootApp(
                             onFloatingOverlayChange = {
                                 floatingOverlayEnabled = it
                                 TrafficMonitorService.setFloatingOverlayEnabled(context, it)
+                                TrafficMonitorService.refreshConfig(context)
+                            },
+                            floatingSpeedSize = floatingSpeedSize,
+                            onFloatingSpeedSizeChange = {
+                                floatingSpeedSize = it
+                                displayConfig.floatingSpeedSize = it
                                 TrafficMonitorService.refreshConfig(context)
                             },
                             hasOverlayPerm = hasOverlayPerm,
