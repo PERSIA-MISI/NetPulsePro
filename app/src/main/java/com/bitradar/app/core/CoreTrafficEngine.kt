@@ -24,13 +24,14 @@ import java.io.File
 import java.util.Calendar
 
 data class PhysicalCounterSample(
+    val valid: Boolean,
+    val fromProcNetDev: Boolean,
     val wifiRx: Long,
     val wifiTx: Long,
     val mobileRx: Long,
     val mobileTx: Long,
-    val vpnUidRx: Long,
-    val vpnUidTx: Long,
-    val fromProcNetDev: Boolean
+    val totalRx: Long,
+    val totalTx: Long
 )
 
 class CoreTrafficEngine(
@@ -45,8 +46,7 @@ class CoreTrafficEngine(
     fun isVpnActive(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val networks = cm.allNetworks
-            networks.any { net ->
+            cm.allNetworks.any { net ->
                 val caps = cm.getNetworkCapabilities(net)
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
             }
@@ -63,7 +63,7 @@ class CoreTrafficEngine(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val active = cm.activeNetwork
             val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
-            if (activeCaps != null) {
+            if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return NetworkFilter.WIFI
                 if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return NetworkFilter.MOBILE
             }
@@ -102,9 +102,7 @@ class CoreTrafficEngine(
             val services = pm.queryIntentServices(intent, 0)
             for (info in services) {
                 val appInfo = info.serviceInfo?.applicationInfo
-                if (appInfo != null) {
-                    uids.add(appInfo.uid)
-                }
+                if (appInfo != null) uids.add(appInfo.uid)
             }
         }
         cachedVpnUids = uids
@@ -114,83 +112,96 @@ class CoreTrafficEngine(
 
     fun readPhysicalCounterSample(): PhysicalCounterSample {
         val proc = readProcNetDev()
-        if (proc != null) {
-            return proc
+        if (proc != null) return proc
+
+        val totalRx = TrafficStats.getTotalRxBytes()
+        val totalTx = TrafficStats.getTotalTxBytes()
+        if (totalRx < 0L || totalTx < 0L) {
+            return PhysicalCounterSample(
+                valid = false,
+                fromProcNetDev = false,
+                wifiRx = 0L,
+                wifiTx = 0L,
+                mobileRx = 0L,
+                mobileTx = 0L,
+                totalRx = 0L,
+                totalTx = 0L
+            )
         }
 
-        val totalRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
-        val totalTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
-        val mobileRx = TrafficStats.getMobileRxBytes().coerceAtLeast(0L)
-        val mobileTx = TrafficStats.getMobileTxBytes().coerceAtLeast(0L)
-        val nonMobileRx = (totalRx - mobileRx).coerceAtLeast(0L)
-        val nonMobileTx = (totalTx - mobileTx).coerceAtLeast(0L)
-
-        var vpnRx = 0L
-        var vpnTx = 0L
-        for (uid in getVpnAppUids()) {
-            val r = TrafficStats.getUidRxBytes(uid)
-            val t = TrafficStats.getUidTxBytes(uid)
-            if (r > 0L) vpnRx += r
-            if (t > 0L) vpnTx += t
-        }
+        val mobileRx = TrafficStats.getMobileRxBytes().let { if (it < 0L) 0L else it }
+        val mobileTx = TrafficStats.getMobileTxBytes().let { if (it < 0L) 0L else it }
 
         return PhysicalCounterSample(
-            wifiRx = nonMobileRx,
-            wifiTx = nonMobileTx,
+            valid = true,
+            fromProcNetDev = false,
+            wifiRx = 0L,
+            wifiTx = 0L,
             mobileRx = mobileRx,
             mobileTx = mobileTx,
-            vpnUidRx = vpnRx,
-            vpnUidTx = vpnTx,
-            fromProcNetDev = false
+            totalRx = totalRx,
+            totalTx = totalTx
         )
+    }
+
+    fun computeRawWifiDelta(prev: PhysicalCounterSample, curr: PhysicalCounterSample): Long {
+        if (!prev.valid || !curr.valid || prev.fromProcNetDev || curr.fromProcNetDev) return 0L
+        val maxSpike = 250L * 1024L * 1024L
+        val dTotalRx = safeDelta(prev.totalRx, curr.totalRx, maxSpike)
+        val dTotalTx = safeDelta(prev.totalTx, curr.totalTx, maxSpike)
+        val dMobRx = safeDelta(prev.mobileRx, curr.mobileRx, maxSpike)
+        val dMobTx = safeDelta(prev.mobileTx, curr.mobileTx, maxSpike)
+        val rawRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
+        val rawTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
+        return rawRx + rawTx
     }
 
     fun computeCleanDeltas(
         prev: PhysicalCounterSample,
         curr: PhysicalCounterSample,
         vpnActive: Boolean,
-        smartFilter: Boolean
+        smartFilter: Boolean,
+        wifiVpnDivisor: Double = 2.0
     ): CombinedTraffic {
-        if (curr.fromProcNetDev && prev.fromProcNetDev) {
+        if (!prev.valid || !curr.valid || prev.fromProcNetDev != curr.fromProcNetDev) {
+            return CombinedTraffic()
+        }
+
+        val maxSpike = 250L * 1024L * 1024L
+
+        if (curr.fromProcNetDev) {
             return CombinedTraffic(
                 wifi = TrafficBytes(
-                    rxBytes = (curr.wifiRx - prev.wifiRx).coerceAtLeast(0L),
-                    txBytes = (curr.wifiTx - prev.wifiTx).coerceAtLeast(0L)
+                    rxBytes = safeDelta(prev.wifiRx, curr.wifiRx, maxSpike),
+                    txBytes = safeDelta(prev.wifiTx, curr.wifiTx, maxSpike)
                 ),
                 mobile = TrafficBytes(
-                    rxBytes = (curr.mobileRx - prev.mobileRx).coerceAtLeast(0L),
-                    txBytes = (curr.mobileTx - prev.mobileTx).coerceAtLeast(0L)
+                    rxBytes = safeDelta(prev.mobileRx, curr.mobileRx, maxSpike),
+                    txBytes = safeDelta(prev.mobileTx, curr.mobileTx, maxSpike)
                 )
             )
         }
 
-        var dMobRx = (curr.mobileRx - prev.mobileRx).coerceAtLeast(0L)
-        var dMobTx = (curr.mobileTx - prev.mobileTx).coerceAtLeast(0L)
-        var dWifiRx = (curr.wifiRx - prev.wifiRx).coerceAtLeast(0L)
-        var dWifiTx = (curr.wifiTx - prev.wifiTx).coerceAtLeast(0L)
+        val dTotalRx = safeDelta(prev.totalRx, curr.totalRx, maxSpike)
+        val dTotalTx = safeDelta(prev.totalTx, curr.totalTx, maxSpike)
+        val dMobRx = safeDelta(prev.mobileRx, curr.mobileRx, maxSpike)
+        val dMobTx = safeDelta(prev.mobileTx, curr.mobileTx, maxSpike)
+        val activeNet = getActivePhysicalNetwork()
 
-        if (vpnActive && smartFilter) {
-            val dVpnRx = (curr.vpnUidRx - prev.vpnUidRx).coerceAtLeast(0L)
-            val dVpnTx = (curr.vpnUidTx - prev.vpnUidTx).coerceAtLeast(0L)
-            val activeNet = getActivePhysicalNetwork()
+        if (activeNet == NetworkFilter.MOBILE) {
+            // روی دیتای سیم کارت فقط شمارنده فیزیکی موبایل معتبر است و ترافیک تونل مجازی حذف می شود
+            return CombinedTraffic(
+                wifi = TrafficBytes(0L, 0L),
+                mobile = TrafficBytes(dMobRx, dMobTx)
+            )
+        }
 
-            if (activeNet == NetworkFilter.MOBILE) {
-                // روی دیتای سیم کارت، ترافیک تونل مجازی به اشتباه در بخش غیرموبایل اضافه می شود
-                if (dWifiRx > 0L && dMobRx > 0L) {
-                    dWifiRx = 0L
-                }
-                if (dWifiTx > 0L && dMobTx > 0L) {
-                    dWifiTx = 0L
-                }
-            } else {
-                // روی وای فای اگر هسته ترافیک تونل را دو بار شمرده باشد، بخش تکراری حذف می شود
-                if (dVpnRx > 1024L && dWifiRx >= (dVpnRx * 1.65).toLong()) {
-                    dWifiRx = (dWifiRx - (dVpnRx * 0.96).toLong()).coerceAtLeast(dVpnRx)
-                }
-                if (dVpnTx > 1024L && dWifiTx >= (dVpnTx * 1.65).toLong()) {
-                    dWifiTx = (dWifiTx - (dVpnTx * 0.96).toLong()).coerceAtLeast(dVpnTx)
-                }
-            }
+        var dWifiRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
+        var dWifiTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
+
+        if (vpnActive && smartFilter && wifiVpnDivisor > 1.0) {
+            dWifiRx = (dWifiRx.toDouble() / wifiVpnDivisor).toLong()
+            dWifiTx = (dWifiTx.toDouble() / wifiVpnDivisor).toLong()
         }
 
         return CombinedTraffic(
@@ -199,20 +210,27 @@ class CoreTrafficEngine(
         )
     }
 
+    private fun safeDelta(prev: Long, curr: Long, maxSpike: Long): Long {
+        if (curr <= prev) return 0L
+        val diff = curr - prev
+        return if (diff > maxSpike) 0L else diff
+    }
+
     private fun readProcNetDev(): PhysicalCounterSample? {
         return runCatching {
             val file = File("/proc/net/dev")
             if (!file.exists() || !file.canRead()) return null
-            var wifiRx = 0L
-            var wifiTx = 0L
-            var mobileRx = 0L
-            var mobileTx = 0L
-            var foundAny = false
+
+            val wifiIfaces = mutableMapOf<String, Pair<Long, Long>>()
+            val mobileDataIfaces = mutableMapOf<String, Pair<Long, Long>>()
+            val mobileOtherIfaces = mutableMapOf<String, Pair<Long, Long>>()
 
             file.forEachLine { line ->
                 val idx = line.indexOf(':')
                 if (idx <= 0) return@forEachLine
                 val iface = line.substring(0, idx).trim().lowercase()
+
+                // حذف کامل رابط های مجازی، تونل فیلترشکن و رابط های تکراری سخت افزاری
                 if (iface.startsWith("lo") ||
                     iface.startsWith("tun") ||
                     iface.startsWith("tap") ||
@@ -220,7 +238,15 @@ class CoreTrafficEngine(
                     iface.startsWith("dummy") ||
                     iface.startsWith("sit") ||
                     iface.startsWith("v4-") ||
-                    iface.startsWith("ip6")
+                    iface.startsWith("ip6") ||
+                    iface.startsWith("clat") ||
+                    iface.startsWith("p2p") ||
+                    iface.startsWith("ap") ||
+                    iface.startsWith("rmnet_ipa") ||
+                    iface.startsWith("r_rmnet") ||
+                    iface.startsWith("bond") ||
+                    iface.startsWith("bridge") ||
+                    iface.startsWith("ifb")
                 ) {
                     return@forEachLine
                 }
@@ -231,32 +257,42 @@ class CoreTrafficEngine(
                 val tx = cols[8].toLongOrNull() ?: return@forEachLine
 
                 when {
-                    iface.startsWith("wlan") || iface.startsWith("eth") || iface.startsWith("ap") -> {
-                        wifiRx += rx
-                        wifiTx += tx
-                        foundAny = true
-                    }
+                    iface.startsWith("wlan") -> wifiIfaces[iface] = Pair(rx, tx)
+                    iface.startsWith("rmnet_data") -> mobileDataIfaces[iface] = Pair(rx, tx)
                     iface.startsWith("rmnet") ||
                         iface.startsWith("ccmni") ||
                         iface.startsWith("pdp") ||
                         iface.startsWith("wwan") ||
-                        iface.startsWith("clat") ||
-                        iface.startsWith("seth_lte") -> {
-                        mobileRx += rx
-                        mobileTx += tx
-                        foundAny = true
-                    }
+                        iface.startsWith("seth_lte") -> mobileOtherIfaces[iface] = Pair(rx, tx)
                 }
             }
 
-            if (!foundAny) null else PhysicalCounterSample(
-                wifiRx = wifiRx,
-                wifiTx = wifiTx,
+            if (wifiIfaces.isEmpty() && mobileDataIfaces.isEmpty() && mobileOtherIfaces.isEmpty()) {
+                return null
+            }
+
+            // برای وای فای فقط کارت شبکه اصلی wlan0 خوانده می شود تا جمع تکراری رخ ندهد
+            val mainWifi = wifiIfaces["wlan0"]
+                ?: wifiIfaces.values.maxByOrNull { it.first + it.second }
+                ?: Pair(0L, 0L)
+
+            val mobilePool = if (mobileDataIfaces.isNotEmpty()) mobileDataIfaces else mobileOtherIfaces
+            var mobileRx = 0L
+            var mobileTx = 0L
+            for ((r, t) in mobilePool.values) {
+                mobileRx += r
+                mobileTx += t
+            }
+
+            PhysicalCounterSample(
+                valid = true,
+                fromProcNetDev = true,
+                wifiRx = mainWifi.first,
+                wifiTx = mainWifi.second,
                 mobileRx = mobileRx,
                 mobileTx = mobileTx,
-                vpnUidRx = 0L,
-                vpnUidTx = 0L,
-                fromProcNetDev = true
+                totalRx = mainWifi.first + mobileRx,
+                totalTx = mainWifi.second + mobileTx
             )
         }.getOrNull()
     }
@@ -283,13 +319,27 @@ class CoreTrafficEngine(
 
     fun queryCoreUsage(range: TimeRange): CombinedTraffic {
         val (start, end) = getTimeWindow(range)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
-            val osStats = queryOsDeviceStats(start, end)
-            if (osStats.grandTotal > 0L) {
-                return osStats
-            }
+        if (range != TimeRange.HOURLY &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            PermissionHelper.hasUsageStatsPermission(context)
+        ) {
+            return queryOsDeviceStats(start, end)
         }
-        return db.queryRange("core_hourly", start, end)
+        val local = db.queryRange("core_hourly", start, end)
+        if (local.grandTotal > 0L) return local
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+            return queryOsDeviceStats(start, end)
+        }
+        return local
+    }
+
+    fun queryKernelTodayWifiTotal(): Long? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
+            return null
+        }
+        val now = System.currentTimeMillis()
+        val stats = queryOsDeviceStats(now - 24L * 3600L * 1000L, now)
+        return stats.wifi.totalBytes
     }
 
     fun queryCore24HourChart(): List<HourlyPoint> {
@@ -327,7 +377,7 @@ class CoreTrafficEngine(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
             val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
             if (nsm != null) {
-                val map = mutableMapOf<Int, LongArray>() // 0:wRx, 1:wTx, 2:mRx, 3:mTx
+                val map = mutableMapOf<Int, LongArray>()
                 collectPerAppBuckets(nsm, ConnectivityManager.TYPE_WIFI, null, start, end, map, isWifi = true)
                 val mobileAdded = collectPerAppBuckets(
                     nsm,
@@ -377,7 +427,6 @@ class CoreTrafficEngine(
             }
         }
 
-        // پشتیبان برای اندروید ۵: خواندن مصرف هر برنامه از شمارنده مستقیم هسته
         val fallbackList = mutableListOf<AppUsageItem>()
         runCatching {
             val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
