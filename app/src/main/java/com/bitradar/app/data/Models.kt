@@ -53,11 +53,19 @@ data class HourlyPoint(
     val mobileRx: Long,
     val mobileTx: Long
 ) {
-    fun totalFor(filter: NetworkFilter): Long = when (filter) {
-        NetworkFilter.WIFI -> wifiRx + wifiTx
-        NetworkFilter.MOBILE -> mobileRx + mobileTx
-        NetworkFilter.ALL -> wifiRx + wifiTx + mobileRx + mobileTx
+    fun rxFor(filter: NetworkFilter): Long = when (filter) {
+        NetworkFilter.WIFI -> wifiRx
+        NetworkFilter.MOBILE -> mobileRx
+        NetworkFilter.ALL -> wifiRx + mobileRx
     }
+
+    fun txFor(filter: NetworkFilter): Long = when (filter) {
+        NetworkFilter.WIFI -> wifiTx
+        NetworkFilter.MOBILE -> mobileTx
+        NetworkFilter.ALL -> wifiTx + mobileTx
+    }
+
+    fun totalFor(filter: NetworkFilter): Long = rxFor(filter) + txFor(filter)
 }
 
 data class LiveSpeedSnapshot(
@@ -147,12 +155,20 @@ data class CellularSignalState(
     val sinrDb: Int? = null,
     val asuLevel: Int = 0,
     val qualityPercent: Int = 0,
-    val history: List<Int> = emptyList()
+    val history: List<Int> = emptyList(),
+    val rssiDbm: Int? = null,
+    val cqi: Int? = null,
+    val pci: Int? = null,
+    val tac: Int? = null,
+    val cellId: Long? = null,
+    val earfcn: Int? = null,
+    val bandName: String = "",
+    val signalBars: Int = 0
 )
 
 data class AlarmConfig(
     val enabled: Boolean = false,
     val limitMb: Long = 2048L,
     val network: NetworkFilter = NetworkFilter.MOBILE,
-    val scope: Int = 0 // 0=روزانه هسته، 1=ماهانه هسته، 2=شمارنده دستی
+    val scope: Int = 0
 )
