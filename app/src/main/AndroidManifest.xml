@@ -59,6 +59,19 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".widget.BitRadarWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.bitradar.app.ACTION_UPDATE_WIDGET" />
+                <action android:name="com.bitradar.app.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bitradar_info" />
+        </receiver>
+
     </application>
 
 </manifest>
