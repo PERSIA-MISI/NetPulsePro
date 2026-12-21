@@ -42,7 +42,6 @@ import com.bitradar.app.core.SignalRadarEngine
 import com.bitradar.app.data.AppLanguage
 import com.bitradar.app.data.AppStrings
 import com.bitradar.app.data.CellularSignalState
-import com.bitradar.app.data.UnitFormatter
 import com.bitradar.app.data.WifiSignalState
 import com.bitradar.app.ui.theme.GlassBadge
 import com.bitradar.app.ui.theme.GlassButton
@@ -67,12 +66,11 @@ fun RadarScreen(
     val p = LocalGlassPalette.current
     val isFa = lang == AppLanguage.FA
 
-    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = وای فای، 1 = آنتن موبایل
+    var selectedSubTab by remember { mutableIntStateOf(0) }
     var wifiState by remember { mutableStateOf(WifiSignalState()) }
     var cellState by remember { mutableStateOf(CellularSignalState()) }
     var audioSonarEnabled by remember { mutableStateOf(false) }
 
-    // بروزرسانی زنده سیگنال هر ۱ ثانیه
     LaunchedEffect(Unit) {
         while (isActive) {
             wifiState = radarEngine.readWifiSignal(wifiState.history)
@@ -81,7 +79,6 @@ fun RadarScreen(
         }
     }
 
-    // حلقه پخش بوق رادار صوتی بر اساس قدرت لحظه ای سیگنال وای فای
     LaunchedEffect(audioSonarEnabled, selectedSubTab) {
         if (audioSonarEnabled && selectedSubTab == 0) {
             withContext(Dispatchers.IO) {
@@ -133,9 +130,9 @@ fun RadarScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (isFa) {
-                            "برای نمایش دقیق نام وای‌فای، کانال و جزئیات مهندسی آنتن موبایل، دسترسی موقعیت و وضعیت تلفن را تایید کنید."
+                            "برای نمایش دقیق نام وای‌فای، کانال، باند فرکانسی و اطلاعات دکل آنتن موبایل، دسترسی موقعیت و وضعیت تلفن را تایید کنید (و لوکیشن گوشی روشن باشد)."
                         } else {
-                            "Grant Location & Phone permissions for full Wi-Fi channel and Cellular engineering metrics."
+                            "Grant Location & Phone permissions (and enable GPS) for full Wi-Fi channel and Cellular tower metrics."
                         },
                         color = p.textPrimary,
                         fontSize = 12.sp
@@ -182,7 +179,6 @@ private fun WifiRadarSection(
     val qualityColor = signalQualityColor(state.qualityPercent, p.success, p.primary, p.warning, p.danger)
     val qualityLabel = signalQualityLabel(state.qualityPercent, strings)
 
-    // کارت دایره ای رادار وای فای
     GlassCard(accentColor = qualityColor) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -208,12 +204,10 @@ private fun WifiRadarSection(
 
             SignalGaugeRing(
                 qualityPercent = if (state.isConnected) state.qualityPercent else 0,
-                dbmText = if (state.isConnected) "${state.rssiDbm} dBm" else "-- dBm",
-                ringColor = qualityColor,
-                isFa = isFa
+                dbmText = if (state.isConnected) "\u200E${state.rssiDbm} dBm" else "-- dBm",
+                ringColor = qualityColor
             )
 
-            // سوئیچ بوق رادار صوتی
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,7 +242,6 @@ private fun WifiRadarSection(
         }
     }
 
-    // جزئیات مهندسی وای فای
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -259,25 +252,25 @@ private fun WifiRadarSection(
             state.frequencyMhz >= 2400 -> "2.4 GHz"
             else -> "--"
         }
-        MetricInfoCard(strings.band, bandText, p.primary, Modifier.weight(1f))
+        MetricInfoCard(strings.band, "\u200E$bandText", p.primary, Modifier.weight(1f))
         MetricInfoCard(
             strings.channel,
-            if (state.channel > 0) state.channel.toString() else "--",
+            if (state.channel > 0) "\u200E${state.channel}" else "--",
             p.secondary,
             Modifier.weight(1f)
         )
         MetricInfoCard(
             strings.linkSpeed,
-            if (state.linkSpeedMbps > 0) "${state.linkSpeedMbps} Mbps" else "--",
+            if (state.linkSpeedMbps > 0) "\u200E${state.linkSpeedMbps} Mbps" else "--",
             p.success,
             Modifier.weight(1f)
         )
     }
 
-    // نمودار زنده موج سیگنال هنگام راه رفتن در خانه
     SignalLiveWaveCard(
         title = if (isFa) "نمودار زنده نوسان سیگنال وای‌فای" else "Live Wi-Fi Signal Waveform",
         history = state.history,
+        currentPercent = if (state.isConnected) state.qualityPercent else 0,
         lineColor = qualityColor
     )
 }
@@ -310,59 +303,118 @@ private fun CellularRadarSection(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    val sub = buildString {
+                        append("${strings.networkGen}: \u200E${state.networkType}")
+                        if (state.bandName.isNotBlank()) {
+                            append("  •  \u200E${state.bandName}")
+                        }
+                    }
                     Text(
-                        text = "${strings.networkGen}: ${state.networkType}",
+                        text = sub,
                         color = p.textSecondary,
                         fontSize = 11.sp
                     )
                 }
-                GlassBadge(
-                    text = if (state.isAvailable) qualityLabel else strings.notConnected,
-                    color = if (state.isAvailable) qualityColor else p.textSecondary
-                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlassBadge(
+                        text = if (state.isAvailable) qualityLabel else strings.notConnected,
+                        color = if (state.isAvailable) qualityColor else p.textSecondary
+                    )
+                    if (state.isAvailable) {
+                        Text(
+                            text = if (isFa) "سطح آنتن: \u200E${state.signalBars}/4" else "Bars: ${state.signalBars}/4",
+                            color = p.textSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
             }
 
             SignalGaugeRing(
                 qualityPercent = if (state.isAvailable) state.qualityPercent else 0,
-                dbmText = if (state.isAvailable) "${state.rsrpDbm} dBm" else "-- dBm",
-                ringColor = qualityColor,
-                isFa = isFa
+                dbmText = if (state.isAvailable) "\u200E${state.rsrpDbm} dBm" else "-- dBm",
+                ringColor = qualityColor
             )
         }
     }
 
-    // شاخص های تخصصی آنتن موبایل
+    // شاخص های تخصصی کیفیت سیگنال موبایل (6 شاخص کامل)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MetricInfoCard("RSRP", if (state.isAvailable) "${state.rsrpDbm} dBm" else "--", p.primary, Modifier.weight(1f))
-        MetricInfoCard("RSRQ", state.rsrqDb?.let { "$it dB" } ?: "--", p.secondary, Modifier.weight(1f))
+        MetricInfoCard("RSRP", if (state.isAvailable) "\u200E${state.rsrpDbm} dBm" else "--", p.primary, Modifier.weight(1f))
+        MetricInfoCard("RSRQ", state.rsrqDb?.let { "\u200E$it dB" } ?: "--", p.secondary, Modifier.weight(1f))
+        MetricInfoCard("SINR", state.sinrDb?.let { "\u200E$it dB" } ?: "--", p.success, Modifier.weight(1f))
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MetricInfoCard("SINR", state.sinrDb?.let { "$it dB" } ?: "--", p.success, Modifier.weight(1f))
-        MetricInfoCard("ASU", if (state.isAvailable) state.asuLevel.toString() else "--", p.warning, Modifier.weight(1f))
+        MetricInfoCard("RSSI", state.rssiDbm?.let { "\u200E$it dBm" } ?: "--", p.primary, Modifier.weight(1f))
+        MetricInfoCard("ASU", if (state.isAvailable) "\u200E${state.asuLevel}" else "--", p.warning, Modifier.weight(1f))
+        MetricInfoCard("CQI", state.cqi?.let { "\u200E$it" } ?: "--", p.secondary, Modifier.weight(1f))
+    }
+
+    // اطلاعات مهندسی دکل مخابراتی
+    GlassCard {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (isFa) "اطلاعات فنی دکل و فرکانس متصل" else "Connected Cell Tower Info",
+                color = p.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            TowerInfoRow(
+                label = if (isFa) "باند فرکانسی" else "Band",
+                value = state.bandName.ifBlank { "--" }
+            )
+            TowerInfoRow("PCI / PSC", state.pci?.toString() ?: "--")
+            TowerInfoRow("TAC / LAC", state.tac?.toString() ?: "--")
+            TowerInfoRow("Cell ID (CI)", state.cellId?.toString() ?: "--")
+            TowerInfoRow("EARFCN / ARFCN", state.earfcn?.toString() ?: "--")
+
+            if (state.pci == null && state.cellId == null) {
+                Text(
+                    text = if (isFa) {
+                        "نکته: برای نمایش شناسه دکل، PCI و باند فرکانسی در اندروید، روشن بودن لوکیشن (GPS) گوشی الزامی است."
+                    } else {
+                        "Note: Android requires device Location (GPS) to be turned ON to expose Cell ID, PCI, and Band."
+                    },
+                    color = p.textSecondary,
+                    fontSize = 10.5.sp
+                )
+            }
+        }
     }
 
     SignalLiveWaveCard(
         title = if (isFa) "نمودار زنده کیفیت آنتن دیتای موبایل" else "Live Mobile Signal Waveform",
         history = state.history,
+        currentPercent = if (state.isAvailable) state.qualityPercent else 0,
         lineColor = qualityColor
     )
+}
+
+@Composable
+private fun TowerInfoRow(label: String, value: String) {
+    val p = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, color = p.textSecondary, fontSize = 11.5.sp)
+        Text(text = "\u200E$value", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
 private fun SignalGaugeRing(
     qualityPercent: Int,
     dbmText: String,
-    ringColor: Color,
-    isFa: Boolean
+    ringColor: Color
 ) {
     val p = LocalGlassPalette.current
-    val pctText = if (isFa) "${UnitFormatter.toPersianDigits(qualityPercent.toString())}٪" else "$qualityPercent%"
 
     Box(
         modifier = Modifier.size(175.dp),
@@ -373,19 +425,17 @@ private fun SignalGaugeRing(
             val inset = strokeW / 2f + 8f
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
 
-            // حلقه های پس زمینه رادار
             drawCircle(
-                color = ringColor.copy(alpha = 0.14f),
+                color = ringColor.copy(alpha = 0.16f),
                 radius = size.minDimension * 0.34f,
                 style = Stroke(width = 1.5f)
             )
             drawCircle(
-                color = ringColor.copy(alpha = 0.10f),
+                color = ringColor.copy(alpha = 0.12f),
                 radius = size.minDimension * 0.22f,
                 style = Stroke(width = 1.5f)
             )
 
-            // پس زمینه کمان
             drawArc(
                 color = p.glassSurfaceStrong,
                 startAngle = 135f,
@@ -396,7 +446,6 @@ private fun SignalGaugeRing(
                 style = Stroke(width = strokeW, cap = StrokeCap.Round)
             )
 
-            // کمان فعال بر اساس درصد کیفیت
             val sweep = 270f * (qualityPercent.coerceIn(0, 100) / 100f)
             drawArc(
                 brush = Brush.sweepGradient(listOf(ringColor.copy(alpha = 0.6f), ringColor)),
@@ -411,7 +460,7 @@ private fun SignalGaugeRing(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = pctText,
+                text = "\u200E$qualityPercent%",
                 color = p.textPrimary,
                 fontSize = 32.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -439,12 +488,12 @@ private fun MetricInfoCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = title, color = p.textSecondary, fontSize = 11.sp)
+            Text(text = title, color = p.textSecondary, fontSize = 10.5.sp)
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = value,
                 color = accent,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1
             )
@@ -456,18 +505,25 @@ private fun MetricInfoCard(
 private fun SignalLiveWaveCard(
     title: String,
     history: List<Int>,
+    currentPercent: Int,
     lineColor: Color
 ) {
     val p = LocalGlassPalette.current
     GlassCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                GlassBadge(text = "\u200E$currentPercent%", color = lineColor)
+            }
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(105.dp)
+                    .height(110.dp)
             ) {
-                // خطوط راهنمای افقی
                 for (i in 0..3) {
                     val y = size.height * (i / 3f)
                     drawLine(
@@ -480,14 +536,32 @@ private fun SignalLiveWaveCard(
 
                 if (history.size >= 2) {
                     val stepX = size.width / (history.size - 1).coerceAtLeast(1)
-                    val path = Path()
+                    val linePath = Path()
+                    val fillPath = Path()
                     history.forEachIndexed { idx, value ->
                         val x = idx * stepX
-                        val y = size.height - (value.coerceIn(0, 100) / 100f) * size.height
-                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        val y = (size.height - (value.coerceIn(0, 100) / 100f) * size.height)
+                            .coerceIn(6f, size.height - 6f)
+                        if (idx == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, size.height)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            linePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
                     }
+                    fillPath.lineTo(size.width, size.height)
+                    fillPath.close()
+
                     drawPath(
-                        path = path,
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(lineColor.copy(alpha = 0.34f), Color.Transparent)
+                        )
+                    )
+                    drawPath(
+                        path = linePath,
                         color = lineColor,
                         style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
