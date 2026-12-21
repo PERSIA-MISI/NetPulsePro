@@ -22,6 +22,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Generate Release Signing Key
+        run: |
+          keytool -genkeypair -v \
+            -keystore bitradar-release.jks \
+            -alias bitradar \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass BitRadar2026Secure \
+            -keypass BitRadar2026Secure \
+            -dname "CN=BitRadar, OU=Mobile, O=BitRadar, L=Tehran, C=IR"
+
       - name: Build Lightweight Release APK
         run: gradle assembleRelease --no-daemon
 
