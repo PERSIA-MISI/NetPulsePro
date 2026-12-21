@@ -1,0 +1,158 @@
+package com.bitradar.app.data
+
+enum class AppLanguage { FA, EN }
+
+enum class ThemeStyle { NEON_GLASS, CRYSTAL_MINIMAL }
+
+enum class DisplayUnit {
+    AUTO_BYTE,
+    AUTO_BIT,
+    KILOBIT,
+    KILOBYTE,
+    MEGABIT,
+    MEGABYTE,
+    GIGABIT,
+    GIGABYTE
+}
+
+enum class NetworkFilter { ALL, WIFI, MOBILE }
+
+enum class TimeRange { HOURLY, DAILY, WEEKLY, MONTHLY }
+
+enum class ManualPeriod { SINCE_RESET, ONE_HOUR, ONE_DAY, ONE_WEEK, ONE_MONTH }
+
+enum class SpeedTestMode { DOWNLOAD, UPLOAD, BOTH }
+
+data class TrafficBytes(
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L
+) {
+    val totalBytes: Long get() = rxBytes + txBytes
+}
+
+data class CombinedTraffic(
+    val wifi: TrafficBytes = TrafficBytes(),
+    val mobile: TrafficBytes = TrafficBytes()
+) {
+    val totalRx: Long get() = wifi.rxBytes + mobile.rxBytes
+    val totalTx: Long get() = wifi.txBytes + mobile.txBytes
+    val grandTotal: Long get() = totalRx + totalTx
+
+    fun forFilter(filter: NetworkFilter): TrafficBytes = when (filter) {
+        NetworkFilter.WIFI -> wifi
+        NetworkFilter.MOBILE -> mobile
+        NetworkFilter.ALL -> TrafficBytes(totalRx, totalTx)
+    }
+}
+
+data class HourlyPoint(
+    val hourStartMillis: Long,
+    val hourLabel: String,
+    val wifiRx: Long,
+    val wifiTx: Long,
+    val mobileRx: Long,
+    val mobileTx: Long
+) {
+    fun totalFor(filter: NetworkFilter): Long = when (filter) {
+        NetworkFilter.WIFI -> wifiRx + wifiTx
+        NetworkFilter.MOBILE -> mobileRx + mobileTx
+        NetworkFilter.ALL -> wifiRx + wifiTx + mobileRx + mobileTx
+    }
+}
+
+data class LiveSpeedSnapshot(
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L,
+    val activeNetwork: NetworkFilter = NetworkFilter.ALL,
+    val isVpnActive: Boolean = false,
+    val todayTraffic: CombinedTraffic = CombinedTraffic(),
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class AppUsageItem(
+    val packageName: String,
+    val appName: String,
+    val uid: Int,
+    val wifiRx: Long,
+    val wifiTx: Long,
+    val mobileRx: Long,
+    val mobileTx: Long,
+    val isVpnApp: Boolean = false
+) {
+    fun rxFor(filter: NetworkFilter): Long = when (filter) {
+        NetworkFilter.WIFI -> wifiRx
+        NetworkFilter.MOBILE -> mobileRx
+        NetworkFilter.ALL -> wifiRx + mobileRx
+    }
+
+    fun txFor(filter: NetworkFilter): Long = when (filter) {
+        NetworkFilter.WIFI -> wifiTx
+        NetworkFilter.MOBILE -> mobileTx
+        NetworkFilter.ALL -> wifiTx + mobileTx
+    }
+
+    fun totalFor(filter: NetworkFilter): Long = rxFor(filter) + txFor(filter)
+}
+
+data class TestServer(
+    val id: String,
+    val nameFa: String,
+    val nameEn: String,
+    val isIran: Boolean,
+    val pingHost: String,
+    val pingPort: Int,
+    val downloadUrl: String,
+    val uploadUrl: String
+)
+
+data class SpeedTestConfig(
+    val mode: SpeedTestMode = SpeedTestMode.BOTH,
+    val sizeMb: Int = 50,
+    val connections: Int = 4,
+    val serverId: String = "cf_global",
+    val customHost: String = "8.8.8.8"
+)
+
+data class SpeedTestState(
+    val isRunning: Boolean = false,
+    val stageLabel: String = "",
+    val progress: Float = 0f,
+    val pingMs: Double = 0.0,
+    val jitterMs: Double = 0.0,
+    val packetLossPercent: Double = 0.0,
+    val downloadBytesPerSec: Long = 0L,
+    val uploadBytesPerSec: Long = 0L,
+    val currentBytesPerSec: Long = 0L,
+    val isVpnActive: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class WifiSignalState(
+    val isConnected: Boolean = false,
+    val ssid: String = "",
+    val rssiDbm: Int = -100,
+    val qualityPercent: Int = 0,
+    val frequencyMhz: Int = 0,
+    val channel: Int = 0,
+    val linkSpeedMbps: Int = 0,
+    val history: List<Int> = emptyList()
+)
+
+data class CellularSignalState(
+    val isAvailable: Boolean = false,
+    val operatorName: String = "",
+    val networkType: String = "",
+    val rsrpDbm: Int = -120,
+    val rsrqDb: Int? = null,
+    val sinrDb: Int? = null,
+    val asuLevel: Int = 0,
+    val qualityPercent: Int = 0,
+    val history: List<Int> = emptyList()
+)
+
+data class AlarmConfig(
+    val enabled: Boolean = false,
+    val limitMb: Long = 2048L,
+    val network: NetworkFilter = NetworkFilter.MOBILE,
+    val scope: Int = 0 // 0=روزانه هسته، 1=ماهانه هسته، 2=شمارنده دستی
+)
