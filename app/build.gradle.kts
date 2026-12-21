@@ -12,16 +12,28 @@ android {
         applicationId = "com.bitradar.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         resourceConfigurations += listOf("en", "fa")
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksFile = rootProject.file("bitradar-release.jks")
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASS") ?: "BitRadar2026Secure"
+                keyAlias = "bitradar"
+                keyPassword = System.getenv("KEYSTORE_PASS") ?: "BitRadar2026Secure"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
