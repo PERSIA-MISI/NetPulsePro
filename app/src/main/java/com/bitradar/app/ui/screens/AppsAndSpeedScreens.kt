@@ -12,10 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -58,6 +59,7 @@ fun AppsUsageScreen(
     lang: AppLanguage,
     volumeUnit: DisplayUnit,
     apps: List<AppUsageItem>,
+    isLoading: Boolean,
     selectedRange: TimeRange,
     onRangeChange: (TimeRange) -> Unit,
     selectedFilter: NetworkFilter,
@@ -67,6 +69,7 @@ fun AppsUsageScreen(
     onRefresh: () -> Unit
 ) {
     val p = LocalGlassPalette.current
+    val isFa = lang == AppLanguage.FA
     var query by remember { mutableStateOf("") }
 
     val filteredApps = remember(apps, query, selectedFilter) {
@@ -105,7 +108,6 @@ fun AppsUsageScreen(
             }
         }
 
-        // توضیح شفاف درباره ترافیک برنامه فیلترشکن
         GlassCard(accentColor = p.secondary) {
             Text(
                 text = strings.vpnAppNote,
@@ -152,81 +154,108 @@ fun AppsUsageScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(filteredApps, key = { it.uid }) { item ->
-                val rx = item.rxFor(selectedFilter)
-                val tx = item.txFor(selectedFilter)
-                val total = rx + tx
-                val fraction = (total.toFloat() / maxBytes.toFloat()).coerceIn(0.02f, 1f)
+        if (isLoading && filteredApps.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = p.primary)
+            }
+        } else if (filteredApps.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isFa) "مصرفی در این بازه ثبت نشده است" else "No app traffic recorded in this period",
+                    color = p.textSecondary,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(
+                    items = filteredApps,
+                    key = { idx, item -> "${item.uid}_${item.packageName}_$idx" }
+                ) { _, item ->
+                    val rx = item.rxFor(selectedFilter)
+                    val tx = item.txFor(selectedFilter)
+                    val total = rx + tx
+                    val fraction = (total.toFloat() / maxBytes.toFloat()).coerceIn(0.02f, 1f)
 
-                GlassCard(accentColor = if (item.isVpnApp) p.success else null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    GlassCard(accentColor = if (item.isVpnApp) p.success else null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = item.appName,
-                                    color = p.textPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (item.isVpnApp) {
-                                    GlassBadge(text = "VPN", color = p.success)
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.appName,
+                                        color = p.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (item.isVpnApp) {
+                                        GlassBadge(text = "VPN", color = p.success)
+                                    }
                                 }
+                                Text(
+                                    text = UnitFormatter.formatBytes(total, volumeUnit, lang, false),
+                                    color = p.primary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp
+                                )
                             }
-                            Text(
-                                text = UnitFormatter.formatBytes(total, volumeUnit, lang, false),
-                                color = p.primary,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp
-                            )
-                        }
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(p.glassSurface)
-                        ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(fraction)
+                                    .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(
-                                        Brush.horizontalGradient(listOf(p.primary, p.secondary))
-                                    )
-                            )
-                        }
+                                    .background(p.glassSurface)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Brush.horizontalGradient(listOf(Color(0xFFA855F7), Color(0xFF10B981)))
+                                        )
+                                )
+                            }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "↓ ${UnitFormatter.formatBytes(rx, volumeUnit, lang, false)}",
-                                color = p.textSecondary,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = "↑ ${UnitFormatter.formatBytes(tx, volumeUnit, lang, false)}",
-                                color = p.textSecondary,
-                                fontSize = 11.sp
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "↓ ${UnitFormatter.formatBytes(rx, volumeUnit, lang, false)}",
+                                    color = p.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = "↑ ${UnitFormatter.formatBytes(tx, volumeUnit, lang, false)}",
+                                    color = p.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -271,7 +300,6 @@ fun SpeedTestScreen(
             }
         )
 
-        // کارت نتایج زنده تست سرعت، پینگ، جیتر و پکت لاست
         GlassCard(accentColor = p.primary) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -304,19 +332,19 @@ fun SpeedTestScreen(
                 ) {
                     ResultPill(
                         label = strings.ping,
-                        value = "${UnitFormatter.formatNumber(state.pingMs, isFa)} ms",
+                        value = "\u200E${UnitFormatter.formatNumber(state.pingMs, isFa)} ms",
                         color = p.success,
                         modifier = Modifier.weight(1f)
                     )
                     ResultPill(
                         label = strings.jitter,
-                        value = "${UnitFormatter.formatNumber(state.jitterMs, isFa)} ms",
+                        value = "\u200E${UnitFormatter.formatNumber(state.jitterMs, isFa)} ms",
                         color = p.warning,
                         modifier = Modifier.weight(1f)
                     )
                     ResultPill(
                         label = strings.packetLoss,
-                        value = "${UnitFormatter.formatNumber(state.packetLossPercent, isFa)}%",
+                        value = "\u200E${UnitFormatter.formatNumber(state.packetLossPercent, isFa)}%",
                         color = p.danger,
                         modifier = Modifier.weight(1f)
                     )
@@ -329,13 +357,13 @@ fun SpeedTestScreen(
                     ResultPill(
                         label = "↓ ${strings.download}",
                         value = UnitFormatter.formatBytes(state.downloadBytesPerSec, speedUnit, lang, isSpeed = true),
-                        color = p.primary,
+                        color = Color(0xFFA855F7),
                         modifier = Modifier.weight(1f)
                     )
                     ResultPill(
                         label = "↑ ${strings.upload}",
                         value = UnitFormatter.formatBytes(state.uploadBytesPerSec, speedUnit, lang, isSpeed = true),
-                        color = p.secondary,
+                        color = Color(0xFF10B981),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -359,7 +387,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // تنظیمات حالت تست، حجم فایل و تعداد کانکشن
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -403,7 +430,7 @@ fun SpeedTestScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(10, 50, 100, 200).forEach { mb ->
-                        val label = if (isFa) "${UnitFormatter.toPersianDigits(mb.toString())} مگ" else "$mb MB"
+                        val label = if (isFa) "\u200E$mb مگ" else "$mb MB"
                         GlassChip(
                             text = label,
                             selected = config.sizeMb == mb,
@@ -445,7 +472,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // انتخاب سرورهای داخل ایران و خارج از ایران
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.selectServer, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -482,7 +508,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // بخش پینگ و جیتر آی پی یا دی ان اس دلخواه
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.customPingTitle, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -541,7 +566,7 @@ private fun ResultPill(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(color.copy(alpha = if (p.isDark) 0.14f else 0.10f))
+            .background(color.copy(alpha = if (p.isDark) 0.16f else 0.12f))
             .padding(vertical = 8.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
