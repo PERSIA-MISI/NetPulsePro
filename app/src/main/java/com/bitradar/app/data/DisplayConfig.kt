@@ -75,6 +75,10 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getBoolean("widget_show_manual", true)
         set(value) = prefs.edit().putBoolean("widget_show_manual", value).apply()
 
+    var batterySettingsVisited: Boolean
+        get() = prefs.getBoolean("battery_settings_visited", false)
+        set(value) = prefs.edit().putBoolean("battery_settings_visited", value).apply()
+
     fun saveWidgetExtendedStats(
         coreTotalBytes: Long,
         coreWifiBytes: Long,
@@ -123,12 +127,12 @@ class DisplayConfigManager(context: Context) {
         fun intervalLabel(interval: RefreshInterval, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (interval) {
-                RefreshInterval.INSTANT_1S -> if (fa) "آنی (۱ ثانیه)" else "Instant (1s)"
-                RefreshInterval.SEC_3 -> if (fa) "۳ ثانیه" else "3 Seconds"
-                RefreshInterval.SEC_5 -> if (fa) "۵ ثانیه" else "5 Seconds"
-                RefreshInterval.SEC_30 -> if (fa) "۳۰ ثانیه" else "30 Seconds"
-                RefreshInterval.MIN_1 -> if (fa) "۱ دقیقه" else "1 Minute"
-                RefreshInterval.MIN_5 -> if (fa) "۵ دقیقه" else "5 Minutes"
+                RefreshInterval.INSTANT_1S -> if (fa) "آنی (1 ثانیه)" else "Instant (1s)"
+                RefreshInterval.SEC_3 -> if (fa) "3 ثانیه" else "3 Seconds"
+                RefreshInterval.SEC_5 -> if (fa) "5 ثانیه" else "5 Seconds"
+                RefreshInterval.SEC_30 -> if (fa) "30 ثانیه" else "30 Seconds"
+                RefreshInterval.MIN_1 -> if (fa) "1 دقیقه" else "1 Minute"
+                RefreshInterval.MIN_5 -> if (fa) "5 دقیقه" else "5 Minutes"
             }
         }
 
