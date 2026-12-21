@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -257,20 +258,23 @@ class TrafficMonitorService : Service() {
             val spdUnit = prefs.speedUnit
             val mode = displayConfig.statusBarMode
             val colorArgb = displayConfig.statusBarColor.argb
+            val textSp = displayConfig.floatingSpeedSize.sp
 
-            val dlStr = UnitFormatter.formatBytes(rxBps, spdUnit, lang, isSpeed = true)
-            val ulStr = UnitFormatter.formatBytes(txBps, spdUnit, lang, isSpeed = true)
+            val dlShort = formatCompactOverlaySpeed(rxBps, spdUnit, lang)
+            val ulShort = formatCompactOverlaySpeed(txBps, spdUnit, lang)
+            val totShort = formatCompactOverlaySpeed(rxBps + txBps, spdUnit, lang)
+
             val labelText = when (mode) {
-                StatusBarSpeedMode.DOWNLOAD_ONLY -> "↓ $dlStr"
-                StatusBarSpeedMode.UPLOAD_ONLY -> "↑ $ulStr"
-                StatusBarSpeedMode.BOTH -> "↓ $dlStr  ↑ $ulStr"
+                StatusBarSpeedMode.TOTAL_FACTORY -> totShort
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "↓ $dlShort"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "↑ $ulShort"
+                StatusBarSpeedMode.BOTH -> "↓ $dlShort  ↑ $ulShort"
             }
 
             if (overlayView == null) {
                 val tv = TextView(this).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setPadding(16, 4, 16, 4)
+                    typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                    setPadding(14, 3, 14, 3)
                     setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
                 }
 
@@ -287,12 +291,17 @@ class TrafficMonitorService : Service() {
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     winType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     x = savedPos.first
                     y = savedPos.second
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
                 }
 
                 var initialX = 0
@@ -335,16 +344,22 @@ class TrafficMonitorService : Service() {
 
             overlayView?.let { tv ->
                 tv.text = labelText
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
                 tv.setTextColor(colorArgb)
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 32f
-                    setColor(0x99060D20.toInt())
-                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0xAA000000.toInt())
+                    cornerRadius = 28f
+                    setColor(0x88060D20.toInt())
+                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0x99000000.toInt())
                 }
                 tv.background = bg
             }
         }
+    }
+
+    private fun formatCompactOverlaySpeed(bps: Long, unit: DisplayUnit, lang: AppLanguage): String {
+        val (num, shortUnit) = compactIconParts(bps, unit, lang)
+        return "\u200E$num $shortUnit"
     }
 
     private fun removeFloatingOverlay() {
@@ -421,7 +436,7 @@ class TrafficMonitorService : Service() {
         val titleRaw = when (mode) {
             StatusBarSpeedMode.DOWNLOAD_ONLY -> "↓ $dlStr"
             StatusBarSpeedMode.UPLOAD_ONLY -> "↑ $ulStr"
-            StatusBarSpeedMode.BOTH -> "↓ $dlStr   ↑ $ulStr"
+            StatusBarSpeedMode.BOTH, StatusBarSpeedMode.TOTAL_FACTORY -> "↓ $dlStr   ↑ $ulStr"
         }
 
         val styledTitle = SpannableString(titleRaw).apply {
@@ -461,7 +476,7 @@ class TrafficMonitorService : Service() {
             .setContentIntent(pendingIntent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val bmp = createLargeSpeedIconBitmap(rxBps, txBps, mode, spdUnit)
+            val bmp = createLargeSpeedIconBitmap(rxBps, txBps, mode, spdUnit, lang)
             builder.setSmallIcon(IconCompat.createWithBitmap(bmp))
         } else {
             builder.setSmallIcon(R.drawable.ic_bitradar_fg)
@@ -470,55 +485,136 @@ class TrafficMonitorService : Service() {
         return builder.build()
     }
 
+    /**
+     * رسم لبه‌به‌لبه و حداکثر اندازه ممکن در آیکون کنار ساعت (بدون کوچک‌ترین حاشیه خالی)
+     * با استفاده از فونت فشرده و پررنگ تا دقیقاً هم‌اندازه سرعت‌سنج فابریک گوشی دیده شود
+     */
     private fun createLargeSpeedIconBitmap(
         rxBps: Long,
         txBps: Long,
         mode: StatusBarSpeedMode,
-        unit: DisplayUnit
+        unit: DisplayUnit,
+        lang: AppLanguage
     ): Bitmap {
-        val size = 96
+        val size = 128
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
+            typeface = condensedBold
+            textAlign = Paint.Align.LEFT
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = 2.6f
         }
 
         when (mode) {
+            StatusBarSpeedMode.TOTAL_FACTORY -> {
+                val (num, u) = compactIconParts(rxBps + txBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.6f
+                drawTightCenteredText(canvas, u, topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
+            }
             StatusBarSpeedMode.DOWNLOAD_ONLY -> {
-                val (num, u) = compactParts(rxBps, unit)
-                paint.textSize = if (num.length <= 2) 58f else 48f
-                canvas.drawText(num, size / 2f, 52f, paint)
-                paint.textSize = 34f
-                canvas.drawText("↓$u", size / 2f, 92f, paint)
+                val (num, u) = compactIconParts(rxBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.6f
+                drawTightCenteredText(canvas, "↓$u", topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
             }
             StatusBarSpeedMode.UPLOAD_ONLY -> {
-                val (num, u) = compactParts(txBps, unit)
-                paint.textSize = if (num.length <= 2) 58f else 48f
-                canvas.drawText(num, size / 2f, 52f, paint)
-                paint.textSize = 34f
-                canvas.drawText("↑$u", size / 2f, 92f, paint)
+                val (num, u) = compactIconParts(txBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.6f
+                drawTightCenteredText(canvas, "↑$u", topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
             }
             StatusBarSpeedMode.BOTH -> {
-                val (dNum, dUnit) = compactParts(rxBps, unit)
-                val (uNum, uUnit) = compactParts(txBps, unit)
-                paint.textSize = 42f
-                paint.textScaleX = 0.80f
-                canvas.drawText("↓$dNum$dUnit", size / 2f, 42f, paint)
-                canvas.drawText("↑$uNum$uUnit", size / 2f, 90f, paint)
+                val (dNum, dUnit) = tinyLetterParts(rxBps, unit)
+                val (uNum, uUnit) = tinyLetterParts(txBps, unit)
+                paint.strokeWidth = 2.0f
+                drawTightCenteredText(canvas, "↓$dNum$dUnit", topY = 2f, bottomY = 60f, canvasW = size.toFloat(), paint = paint)
+                drawTightCenteredText(canvas, "↑$uNum$uUnit", topY = 68f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
             }
         }
         return bmp
     }
 
-    private fun compactParts(bps: Long, unit: DisplayUnit): Pair<String, String> {
-        val safe = bps.coerceAtLeast(0L).toDouble()
-        val isBitMode = unit == DisplayUnit.AUTO_BIT ||
-            unit == DisplayUnit.KILOBIT ||
-            unit == DisplayUnit.MEGABIT ||
-            unit == DisplayUnit.GIGABIT
+    private fun drawTightCenteredText(
+        canvas: Canvas,
+        text: String,
+        topY: Float,
+        bottomY: Float,
+        canvasW: Float,
+        paint: Paint
+    ) {
+        if (text.isBlank()) return
+        val targetH = (bottomY - topY).coerceAtLeast(10f)
+        val maxW = canvasW - 4f
+        val bounds = Rect()
 
+        paint.textScaleX = 1.0f
+        paint.textSize = targetH * 1.35f
+        paint.getTextBounds(text, 0, text.length, bounds)
+
+        if (bounds.height() > 0) {
+            paint.textSize = paint.textSize * (targetH / bounds.height().toFloat())
+            paint.getTextBounds(text, 0, text.length, bounds)
+        }
+
+        if (bounds.width() > maxW && bounds.width() > 0) {
+            val widthRatio = maxW / bounds.width().toFloat()
+            if (widthRatio >= 0.68f) {
+                paint.textScaleX = widthRatio
+            } else {
+                paint.textScaleX = 0.72f
+                paint.textSize = paint.textSize * (widthRatio / 0.72f)
+            }
+            paint.getTextBounds(text, 0, text.length, bounds)
+        }
+
+        val x = (canvasW - bounds.width()) / 2f - bounds.left
+        val baseline = (topY + bottomY) / 2f - (bounds.top + bounds.bottom) / 2f
+        canvas.drawText(text, x, baseline, paint)
+    }
+
+    private fun compactIconParts(bps: Long, unit: DisplayUnit, lang: AppLanguage): Pair<String, String> {
+        val safe = bps.coerceAtLeast(0L).toDouble()
+        val isFa = lang == AppLanguage.FA
+
+        val (v, faU, enU) = when (unit) {
+            DisplayUnit.KILOBIT -> Triple((safe * 8.0) / 1000.0, "ک.بت/ث", "Kb/s")
+            DisplayUnit.KILOBYTE -> Triple(safe / 1024.0, "ک.ب/ث", "KB/s")
+            DisplayUnit.MEGABIT -> Triple((safe * 8.0) / 1_000_000.0, "م.بت/ث", "Mb/s")
+            DisplayUnit.MEGABYTE -> Triple(safe / (1024.0 * 1024.0), "م.ب/ث", "MB/s")
+            DisplayUnit.GIGABIT -> Triple((safe * 8.0) / 1_000_000_000.0, "گ.بت/ث", "Gb/s")
+            DisplayUnit.GIGABYTE -> Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ.ب/ث", "GB/s")
+            DisplayUnit.AUTO_BIT -> {
+                val bits = safe * 8.0
+                when {
+                    bits >= 1_000_000_000.0 -> Triple(bits / 1_000_000_000.0, "گ.بت/ث", "Gb/s")
+                    bits >= 1_000_000.0 -> Triple(bits / 1_000_000.0, "م.بت/ث", "Mb/s")
+                    else -> Triple(bits / 1000.0, "ک.بت/ث", "Kb/s")
+                }
+            }
+            DisplayUnit.AUTO_BYTE -> {
+                when {
+                    safe >= 1024.0 * 1024.0 * 1024.0 -> Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ.ب/ث", "GB/s")
+                    safe >= 1024.0 * 1024.0 -> Triple(safe / (1024.0 * 1024.0), "م.ب/ث", "MB/s")
+                    else -> Triple(safe / 1024.0, "ک.ب/ث", "KB/s")
+                }
+            }
+        }
+
+        val numStr = when {
+            v >= 100.0 -> String.format(Locale.US, "%.0f", v)
+            v >= 10.0 -> String.format(Locale.US, "%.0f", v)
+            v >= 0.1 -> String.format(Locale.US, "%.1f", v)
+            else -> "0"
+        }
+        return Pair(numStr, if (isFa) faU else enU)
+    }
+
+    private fun tinyLetterParts(bps: Long, unit: DisplayUnit): Pair<String, String> {
+        val safe = bps.coerceAtLeast(0L).toDouble()
         val (v, suffix) = when (unit) {
             DisplayUnit.KILOBIT -> Pair((safe * 8.0) / 1000.0, "k")
             DisplayUnit.KILOBYTE -> Pair(safe / 1024.0, "K")
@@ -548,8 +644,7 @@ class TrafficMonitorService : Service() {
             v >= 0.1 -> String.format(Locale.US, "%.1f", v)
             else -> "0"
         }
-        val cleanSuffix = if (isBitMode) suffix.lowercase() else suffix.uppercase()
-        return Pair(numStr, cleanSuffix)
+        return Pair(numStr, suffix)
     }
 
     private fun createChannels() {
@@ -642,7 +737,7 @@ class TrafficMonitorService : Service() {
 
         private fun readOverlayPos(context: Context): Pair<Int, Int> {
             val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
-            return Pair(sp.getInt("overlay_x", 0), sp.getInt("overlay_y", 8))
+            return Pair(sp.getInt("overlay_x", 0), sp.getInt("overlay_y", 6))
         }
 
         private fun saveOverlayPos(context: Context, x: Int, y: Int) {
