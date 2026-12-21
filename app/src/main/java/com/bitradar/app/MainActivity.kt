@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,6 +125,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        if (prefs.liveNotificationEnabled) {
+            TrafficMonitorService.refreshConfig(this)
+        }
         BitRadarWidgetProvider.requestUpdate(this)
     }
 
@@ -152,7 +156,7 @@ private fun BitRadarRootApp(
     onRequestRuntimePerms: () -> Unit,
     onToggleService: (Boolean) -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -166,6 +170,7 @@ private fun BitRadarRootApp(
 
     var statusBarMode by remember { mutableStateOf(displayConfig.statusBarMode) }
     var statusBarColor by remember { mutableStateOf(displayConfig.statusBarColor) }
+    var floatingOverlayEnabled by remember { mutableStateOf(TrafficMonitorService.isFloatingOverlayEnabled(context)) }
     var refreshInterval by remember { mutableStateOf(displayConfig.refreshInterval) }
     var widgetCoreScope by remember { mutableStateOf(displayConfig.widgetCoreScope) }
     var widgetShowManual by remember { mutableStateOf(displayConfig.widgetShowManual) }
@@ -177,7 +182,12 @@ private fun BitRadarRootApp(
     var hasLocationPerm by remember { mutableStateOf(PermissionHelper.hasLocationPermission(context)) }
     var hasPhonePerm by remember { mutableStateOf(PermissionHelper.hasPhoneStatePermission(context)) }
     var hasNotifPerm by remember { mutableStateOf(PermissionHelper.hasNotificationPermission(context)) }
-    var hasBatteryExemption by remember { mutableStateOf(PermissionHelper.isIgnoringBatteryOptimizations(context)) }
+    var hasOverlayPerm by remember { mutableStateOf(TrafficMonitorService.canDrawOverlays(context)) }
+    var hasBatteryExemption by remember {
+        mutableStateOf(
+            PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
+        )
+    }
     var hasKeepAlive by remember { mutableStateOf(KeepAliveHelper.isUnusedAppPauseDisabled(context)) }
 
     var showSetupWizard by remember {
@@ -191,16 +201,19 @@ private fun BitRadarRootApp(
         hasLocationPerm = PermissionHelper.hasLocationPermission(context)
         hasPhonePerm = PermissionHelper.hasPhoneStatePermission(context)
         hasNotifPerm = PermissionHelper.hasNotificationPermission(context)
-        hasBatteryExemption = PermissionHelper.isIgnoringBatteryOptimizations(context)
+        hasOverlayPerm = TrafficMonitorService.canDrawOverlays(context)
+        hasBatteryExemption = PermissionHelper.isIgnoringBatteryOptimizations(
+            context,
+            displayConfig.batterySettingsVisited
+        )
         hasKeepAlive = KeepAliveHelper.isUnusedAppPauseDisabled(context)
     }
 
-    // وضعیت تب های آمار
     val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
     var coreRange by remember { mutableStateOf(TimeRange.DAILY) }
     var coreFilter by remember { mutableStateOf(NetworkFilter.ALL) }
     var coreTraffic by remember { mutableStateOf(CombinedTraffic()) }
-    var hourlyPoints by remember { mutableStateOf<List<HourlyPoint>>(emptyList()) }
+    var chartPoints by remember { mutableStateOf<List<HourlyPoint>>(emptyList()) }
 
     var manualPeriod by remember { mutableStateOf(ManualPeriod.SINCE_RESET) }
     var manualFilter by remember { mutableStateOf(NetworkFilter.ALL) }
@@ -211,6 +224,7 @@ private fun BitRadarRootApp(
     var appsRange by remember { mutableStateOf(TimeRange.DAILY) }
     var appsFilter by remember { mutableStateOf(NetworkFilter.ALL) }
     var appItems by remember { mutableStateOf<List<AppUsageItem>>(emptyList()) }
+    var appsLoading by remember { mutableStateOf(false) }
 
     var speedConfig by remember { mutableStateOf(SpeedTestConfig()) }
     var speedState by remember { mutableStateOf(SpeedTestState()) }
@@ -218,12 +232,11 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    // بروزرسانی خودکار آمار هسته و شمارنده دستی طبق بازه تنظیم شده کاربر
     LaunchedEffect(coreRange, manualPeriod, refreshInterval, resumeTick, manualRefreshCounter) {
         while (isActive) {
             withContext(Dispatchers.IO) {
                 coreTraffic = coreEngine.queryCoreUsage(coreRange)
-                hourlyPoints = coreEngine.queryCore24HourChart()
+                chartPoints = coreEngine.queryCoreChartPoints(coreRange)
                 manualTraffic = coreEngine.queryManualUsage(manualPeriod)
             }
             val sleepMs = (refreshInterval.seconds.coerceAtLeast(3)) * 1000L
@@ -231,16 +244,22 @@ private fun BitRadarRootApp(
         }
     }
 
-    // بارگذاری لیست مصرف برنامه ها هنگام ورود به تب برنامه ها یا تغییر بازه
     LaunchedEffect(selectedTab, appsRange, resumeTick, manualRefreshCounter) {
         if (selectedTab == 2) {
+            appsLoading = true
             appItems = withContext(Dispatchers.IO) {
-                coreEngine.queryPerAppUsage(appsRange)
+                runCatching { coreEngine.queryPerAppUsage(appsRange) }.getOrDefault(emptyList())
             }
+            appsLoading = false
         }
     }
 
     val strings = remember(language) { getAppStrings(language) }
+
+    val openBatteryAction = {
+        displayConfig.batterySettingsVisited = true
+        PermissionHelper.openBatteryOptimizationSettings(context)
+    }
 
     BitRadarTheme(
         themeStyle = themeStyle,
@@ -262,7 +281,7 @@ private fun BitRadarRootApp(
                             selectedFilter = coreFilter,
                             onFilterChange = { coreFilter = it },
                             coreTraffic = coreTraffic,
-                            hourlyPoints = hourlyPoints,
+                            chartPoints = chartPoints,
                             hasUsagePermission = hasUsagePerm,
                             onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
                             onRefresh = { manualRefreshCounter++ },
@@ -310,6 +329,7 @@ private fun BitRadarRootApp(
                             lang = language,
                             volumeUnit = volumeUnit,
                             apps = appItems,
+                            isLoading = appsLoading,
                             selectedRange = appsRange,
                             onRangeChange = { appsRange = it },
                             selectedFilter = appsFilter,
@@ -370,6 +390,7 @@ private fun BitRadarRootApp(
                             onLanguageChange = {
                                 language = it
                                 prefs.language = it
+                                TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
                             isDark = isDark,
@@ -386,30 +407,45 @@ private fun BitRadarRootApp(
                             onVolumeUnitChange = {
                                 volumeUnit = it
                                 prefs.volumeUnit = it
+                                TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
                             speedUnit = speedUnit,
                             onSpeedUnitChange = {
                                 speedUnit = it
                                 prefs.speedUnit = it
+                                TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
                             statusBarMode = statusBarMode,
                             onStatusBarModeChange = {
                                 statusBarMode = it
                                 displayConfig.statusBarMode = it
+                                TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
                             statusBarColor = statusBarColor,
                             onStatusBarColorChange = {
                                 statusBarColor = it
                                 displayConfig.statusBarColor = it
+                                TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            floatingOverlayEnabled = floatingOverlayEnabled,
+                            onFloatingOverlayChange = {
+                                floatingOverlayEnabled = it
+                                TrafficMonitorService.setFloatingOverlayEnabled(context, it)
+                                TrafficMonitorService.refreshConfig(context)
+                            },
+                            hasOverlayPerm = hasOverlayPerm,
+                            onOpenOverlayPerm = {
+                                TrafficMonitorService.openOverlayPermissionSettings(context)
                             },
                             refreshInterval = refreshInterval,
                             onRefreshIntervalChange = {
                                 refreshInterval = it
                                 displayConfig.refreshInterval = it
+                                TrafficMonitorService.refreshConfig(context)
                             },
                             widgetCoreScope = widgetCoreScope,
                             onWidgetCoreScopeChange = {
@@ -448,7 +484,7 @@ private fun BitRadarRootApp(
                             onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
                             onRequestRuntimePerms = onRequestRuntimePerms,
                             onOpenNotif = { PermissionHelper.openNotificationSettings(context) },
-                            onOpenBattery = { PermissionHelper.openBatteryOptimizationSettings(context) },
+                            onOpenBattery = openBatteryAction,
                             onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
                             onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
                             onOpenSetupWizard = { showSetupWizard = true },
@@ -457,7 +493,6 @@ private fun BitRadarRootApp(
                     }
                 }
 
-                // نوار ناوبری شیشه ای پایین صفحه
                 GlassBottomNavBar(
                     tabs = listOf(
                         Pair("⚡", strings.tabCore),
@@ -479,7 +514,7 @@ private fun BitRadarRootApp(
                     hasBatteryExemption = hasBatteryExemption,
                     hasKeepAlive = hasKeepAlive,
                     onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
-                    onOpenBattery = { PermissionHelper.openBatteryOptimizationSettings(context) },
+                    onOpenBattery = openBatteryAction,
                     onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
                     onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
                     onDismiss = {
@@ -514,10 +549,10 @@ private fun GlassBottomNavBar(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.94f))
+                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.88f))
                 )
             )
-            .border(1.dp, p.glassBorder.copy(alpha = 0.55f), shape)
+            .border(1.2.dp, p.glassRimTop.copy(alpha = 0.45f), shape)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
@@ -529,7 +564,12 @@ private fun GlassBottomNavBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(
-                        if (selected) p.primary.copy(alpha = if (p.isDark) 0.28f else 0.18f) else Color.Transparent
+                        if (selected) p.primary.copy(alpha = if (p.isDark) 0.34f else 0.22f) else Color.Transparent
+                    )
+                    .border(
+                        width = if (selected) 1.dp else 0.dp,
+                        color = if (selected) p.primary.copy(alpha = 0.75f) else Color.Transparent,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     .clickable { onSelect(index) }
                     .padding(vertical = 6.dp),
