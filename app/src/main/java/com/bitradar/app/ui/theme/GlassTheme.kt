@@ -22,11 +22,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,19 +61,19 @@ data class GlassPalette(
 
 val LocalGlassPalette = compositionLocalOf { neonDarkPalette() }
 
-// تم ۱: شیشه ای نئونی سایبری (آبی عمیق، فیروزه ای درخشان و سرخابی-بنفش)
+// تم ۱: شیشه ای نئونی شفاف (پس زمینه کیهانی با هاله های زنده فیروزه ای و سرخابی)
 private fun neonDarkPalette() = GlassPalette(
-    bgTop = Color(0xFF040615),
-    bgMid = Color(0xFF0D1136),
-    bgBottom = Color(0xFF1D0A3A),
-    orbOne = Color(0x9900F0FF),
-    orbTwo = Color(0x99E11D8C),
-    orbThree = Color(0x886366F1),
-    glassSurface = Color(0x16FFFFFF),
-    glassSurfaceStrong = Color(0x28FFFFFF),
-    glassHighlight = Color(0x36FFFFFF),
-    glassRimTop = Color(0x88FFFFFF),
-    glassBorder = Color(0x6638BDF8),
+    bgTop = Color(0xFF030512),
+    bgMid = Color(0xFF0A0D2B),
+    bgBottom = Color(0xFF1A0736),
+    orbOne = Color(0xDD00E5FF),
+    orbTwo = Color(0xDDF026B8),
+    orbThree = Color(0xCC6366F1),
+    glassSurface = Color(0x0DFFFFFF),
+    glassSurfaceStrong = Color(0x1EFFFFFF),
+    glassHighlight = Color(0x2EFFFFFF),
+    glassRimTop = Color(0xCCFFFFFF),
+    glassBorder = Color(0x7038BDF8),
     primary = Color(0xFF22D3EE),
     secondary = Color(0xFFE879F9),
     success = Color(0xFF10B981),
@@ -83,40 +85,40 @@ private fun neonDarkPalette() = GlassPalette(
 )
 
 private fun neonLightPalette() = GlassPalette(
-    bgTop = Color(0xFFBAE6FD),
-    bgMid = Color(0xFFE9D5FF),
-    bgBottom = Color(0xFFFBCFE8),
-    orbOne = Color(0xBB38BDF8),
-    orbTwo = Color(0xAAF472B6),
-    orbThree = Color(0xAA818CF8),
-    glassSurface = Color(0x66FFFFFF),
-    glassSurfaceStrong = Color(0x99FFFFFF),
-    glassHighlight = Color(0xCCFFFFFF),
+    bgTop = Color(0xFF93C5FD),
+    bgMid = Color(0xFFD8B4FE),
+    bgBottom = Color(0xFFF9A8D4),
+    orbOne = Color(0xDD0284C7),
+    orbTwo = Color(0xDDEC4899),
+    orbThree = Color(0xCC6366F1),
+    glassSurface = Color(0x36FFFFFF),
+    glassSurfaceStrong = Color(0x66FFFFFF),
+    glassHighlight = Color(0xB8FFFFFF),
     glassRimTop = Color(0xFFFFFFFF),
-    glassBorder = Color(0xBBFFFFFF),
-    primary = Color(0xFF0284C7),
-    secondary = Color(0xFF9333EA),
-    success = Color(0xFF059669),
-    warning = Color(0xFFD97706),
-    danger = Color(0xFFE11D48),
+    glassBorder = Color(0xDDFFFFFF),
+    primary = Color(0xFF0369A1),
+    secondary = Color(0xFF7E22CE),
+    success = Color(0xFF047857),
+    warning = Color(0xFFB45309),
+    danger = Color(0xFFBE123C),
     textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF334155),
+    textSecondary = Color(0xFF1E293B),
     isDark = false
 )
 
-// تم ۲: کریستال زمردی-طلایی (کاملاً متفاوت از تم اول؛ سبز زمردی و نور کهربایی طلایی)
+// تم ۲: کریستال زمردی-طلایی شفاف (سبز زمردی عمیق با انعکاس طلایی)
 private fun crystalDarkPalette() = GlassPalette(
-    bgTop = Color(0xFF031412),
-    bgMid = Color(0xFF082622),
-    bgBottom = Color(0xFF1F1607),
-    orbOne = Color(0x9910B981),
-    orbTwo = Color(0x99F59E0B),
-    orbThree = Color(0x8814B8A6),
-    glassSurface = Color(0x14FFFFFF),
-    glassSurfaceStrong = Color(0x26FFFFFF),
-    glassHighlight = Color(0x34FFFBEB),
-    glassRimTop = Color(0x90FEF3C7),
-    glassBorder = Color(0x6634D399),
+    bgTop = Color(0xFF02110F),
+    bgMid = Color(0xFF06231E),
+    bgBottom = Color(0xFF1E1404),
+    orbOne = Color(0xDD10B981),
+    orbTwo = Color(0xDDF59E0B),
+    orbThree = Color(0xCC06B6D4),
+    glassSurface = Color(0x0CFFFFFF),
+    glassSurfaceStrong = Color(0x1CFFFFFF),
+    glassHighlight = Color(0x2CFFFBEB),
+    glassRimTop = Color(0xCCFEF3C7),
+    glassBorder = Color(0x7034D399),
     primary = Color(0xFF34D399),
     secondary = Color(0xFFFBBF24),
     success = Color(0xFF10B981),
@@ -128,24 +130,24 @@ private fun crystalDarkPalette() = GlassPalette(
 )
 
 private fun crystalLightPalette() = GlassPalette(
-    bgTop = Color(0xFFA7F3D0),
-    bgMid = Color(0xFFFEF3C7),
-    bgBottom = Color(0xFFCCFBF1),
-    orbOne = Color(0xAA10B981),
-    orbTwo = Color(0xAAF59E0B),
-    orbThree = Color(0x9914B8A6),
-    glassSurface = Color(0x66FFFFFF),
-    glassSurfaceStrong = Color(0x99FFFFFF),
-    glassHighlight = Color(0xD2FFFFFF),
+    bgTop = Color(0xFF6EE7B7),
+    bgMid = Color(0xFFFDE68A),
+    bgBottom = Color(0xFF99F6E4),
+    orbOne = Color(0xDD059669),
+    orbTwo = Color(0xDDD97706),
+    orbThree = Color(0xCC0D9488),
+    glassSurface = Color(0x38FFFFFF),
+    glassSurfaceStrong = Color(0x68FFFFFF),
+    glassHighlight = Color(0xBEFFFFFF),
     glassRimTop = Color(0xFFFFFFFF),
-    glassBorder = Color(0xCCFFFFFF),
-    primary = Color(0xFF047857),
-    secondary = Color(0xFFB45309),
-    success = Color(0xFF059669),
-    warning = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
-    textPrimary = Color(0xFF062019),
-    textSecondary = Color(0xFF374151),
+    glassBorder = Color(0xDDFFFFFF),
+    primary = Color(0xFF065F46),
+    secondary = Color(0xFF92400E),
+    success = Color(0xFF047857),
+    warning = Color(0xFFB45309),
+    danger = Color(0xFFB91C1C),
+    textPrimary = Color(0xFF052E16),
+    textSecondary = Color(0xFF1F2937),
     isDark = false
 )
 
@@ -209,38 +211,75 @@ fun GlassBackground(content: @Composable BoxScope.() -> Unit) {
                 )
             )
     ) {
-        // لایه هاله های نوری زنده پشت شیشه تا شفافیت کارت ها و دکمه ها کاملاً واقعی دیده شود
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(32.dp)
-        ) {
+        // اشکال نوری واضح، حلقه های درخشان و پرتوهای مورب پشت شیشه برای نمایش واقعی شفافیت کارت ها
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // گوی نوری بالا چپ
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(p.orbOne, Color.Transparent),
-                    center = Offset(size.width * 0.14f, size.height * 0.16f),
-                    radius = size.width * 0.72f
+                    colors = listOf(p.orbOne.copy(alpha = 0.65f), p.orbOne.copy(alpha = 0.18f), Color.Transparent),
+                    center = Offset(size.width * 0.16f, size.height * 0.14f),
+                    radius = size.width * 0.52f
                 ),
-                radius = size.width * 0.72f,
-                center = Offset(size.width * 0.14f, size.height * 0.16f)
+                radius = size.width * 0.52f,
+                center = Offset(size.width * 0.16f, size.height * 0.14f)
+            )
+            // گوی نوری میانی راست
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(p.orbTwo.copy(alpha = 0.62f), p.orbTwo.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.86f, size.height * 0.44f),
+                    radius = size.width * 0.56f
+                ),
+                radius = size.width * 0.56f,
+                center = Offset(size.width * 0.86f, size.height * 0.44f)
+            )
+            // گوی نوری پایین چپ
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(p.orbThree.copy(alpha = 0.58f), p.orbThree.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(size.width * 0.24f, size.height * 0.78f),
+                    radius = size.width * 0.54f
+                ),
+                radius = size.width * 0.54f,
+                center = Offset(size.width * 0.24f, size.height * 0.78f)
+            )
+
+            // حلقه های هندسی شفاف پشت کارت ها (باعث می شود شفافیت شیشه ای کارت ها کاملاً به چشم بیاید)
+            drawCircle(
+                color = p.orbOne.copy(alpha = 0.32f),
+                radius = size.width * 0.34f,
+                center = Offset(size.width * 0.82f, size.height * 0.18f),
+                style = Stroke(width = 3.dp.toPx())
             )
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(p.orbTwo, Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.48f),
-                    radius = size.width * 0.76f
-                ),
-                radius = size.width * 0.76f,
-                center = Offset(size.width * 0.88f, size.height * 0.48f)
+                color = p.orbTwo.copy(alpha = 0.28f),
+                radius = size.width * 0.28f,
+                center = Offset(size.width * 0.15f, size.height * 0.52f),
+                style = Stroke(width = 2.5.dp.toPx())
             )
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(p.orbThree, Color.Transparent),
-                    center = Offset(size.width * 0.28f, size.height * 0.84f),
-                    radius = size.width * 0.68f
+                color = p.orbThree.copy(alpha = 0.30f),
+                radius = size.width * 0.36f,
+                center = Offset(size.width * 0.75f, size.height * 0.82f),
+                style = Stroke(width = 2.5.dp.toPx())
+            )
+
+            // پرتوهای نوری مورب برای عمق کریستالی
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(Color.Transparent, p.orbOne.copy(alpha = 0.28f), Color.Transparent)
                 ),
-                radius = size.width * 0.68f,
-                center = Offset(size.width * 0.28f, size.height * 0.84f)
+                start = Offset(0f, size.height * 0.28f),
+                end = Offset(size.width, size.height * 0.08f),
+                strokeWidth = 36.dp.toPx()
+            )
+            drawLine(
+                brush = Brush.linearGradient(
+                    listOf(Color.Transparent, p.orbTwo.copy(alpha = 0.24f), Color.Transparent)
+                ),
+                start = Offset(0f, size.height * 0.72f),
+                end = Offset(size.width, size.height * 0.50f),
+                strokeWidth = 42.dp.toPx()
             )
         }
         content()
@@ -265,20 +304,56 @@ fun GlassCard(
                     colors = listOf(
                         p.glassHighlight,
                         p.glassSurface,
+                        Color.Transparent,
                         (accentColor ?: p.primary).copy(alpha = if (p.isDark) 0.10f else 0.08f)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(900f, 900f)
                 )
             )
+            .drawBehind {
+                // لایه براقیت و انعکاس مورب نور روی شیشه (مثل شیشه واقعی)
+                val sheen = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(size.width * 0.72f, 0f)
+                    lineTo(size.width * 0.34f, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(
+                    path = sheen,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (p.isDark) 0.16f else 0.42f),
+                            Color.White.copy(alpha = if (p.isDark) 0.03f else 0.08f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width * 0.6f, size.height * 0.8f)
+                    )
+                )
+                // نوار انعکاس ظریف در لبه بالایی شیشه
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (p.isDark) 0.65f else 0.95f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(size.width * 0.12f, 1.5f),
+                    end = Offset(size.width * 0.88f, 1.5f),
+                    strokeWidth = 2.2f
+                )
+            }
             .border(
-                width = 1.25.dp,
+                width = 1.4.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
                         p.glassRimTop,
-                        rimAccent.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = if (p.isDark) 0.14f else 0.45f),
-                        rimAccent.copy(alpha = 0.72f)
+                        rimAccent.copy(alpha = 0.45f),
+                        Color.White.copy(alpha = if (p.isDark) 0.10f else 0.38f),
+                        rimAccent.copy(alpha = 0.78f)
                     )
                 ),
                 shape = shape
@@ -305,13 +380,13 @@ fun GlassButton(
         else -> p.textPrimary
     }
     val topBg = when {
-        isDanger -> p.danger.copy(alpha = if (p.isDark) 0.44f else 0.30f)
-        isPrimary -> p.primary.copy(alpha = if (p.isDark) 0.42f else 0.28f)
+        isDanger -> p.danger.copy(alpha = if (p.isDark) 0.36f else 0.28f)
+        isPrimary -> p.primary.copy(alpha = if (p.isDark) 0.34f else 0.26f)
         else -> p.glassHighlight
     }
     val bottomBg = when {
-        isDanger -> p.danger.copy(alpha = if (p.isDark) 0.18f else 0.14f)
-        isPrimary -> p.secondary.copy(alpha = if (p.isDark) 0.24f else 0.16f)
+        isDanger -> p.danger.copy(alpha = if (p.isDark) 0.10f else 0.08f)
+        isPrimary -> p.secondary.copy(alpha = if (p.isDark) 0.14f else 0.10f)
         else -> p.glassSurface
     }
     val borderBrush = Brush.linearGradient(
@@ -329,7 +404,20 @@ fun GlassButton(
         modifier = modifier
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topBg, bottomBg)))
-            .border(1.3.dp, borderBrush, shape)
+            .drawBehind {
+                // انعکاس شیشه ای در نیمه بالایی دکمه
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (p.isDark) 0.24f else 0.55f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.52f
+                    )
+                )
+            }
+            .border(1.4.dp, borderBrush, shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
@@ -364,8 +452,8 @@ fun GlassChip(
     val bg = if (selected) {
         Brush.linearGradient(
             listOf(
-                p.primary.copy(alpha = if (p.isDark) 0.50f else 0.34f),
-                p.secondary.copy(alpha = if (p.isDark) 0.36f else 0.22f)
+                p.primary.copy(alpha = if (p.isDark) 0.42f else 0.30f),
+                p.secondary.copy(alpha = if (p.isDark) 0.28f else 0.18f)
             )
         )
     } else {
@@ -374,14 +462,26 @@ fun GlassChip(
     val borderBrush = if (selected) {
         Brush.linearGradient(listOf(p.glassRimTop, p.primary))
     } else {
-        Brush.linearGradient(listOf(p.glassRimTop.copy(alpha = 0.45f), p.glassBorder.copy(alpha = 0.35f)))
+        Brush.linearGradient(listOf(p.glassRimTop.copy(alpha = 0.60f), p.glassBorder.copy(alpha = 0.35f)))
     }
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(bg)
-            .border(1.1.dp, borderBrush, shape)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (p.isDark) 0.18f else 0.45f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height * 0.48f
+                    )
+                )
+            }
+            .border(1.2.dp, borderBrush, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
@@ -391,7 +491,7 @@ fun GlassChip(
             color = if (selected) {
                 if (p.isDark) Color.White else p.primary
             } else {
-                p.textPrimary.copy(alpha = 0.85f)
+                p.textPrimary.copy(alpha = 0.88f)
             },
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 12.sp,
@@ -410,8 +510,8 @@ fun GlassBadge(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(color.copy(alpha = 0.22f))
-            .border(1.dp, color.copy(alpha = 0.72f), shape)
+            .background(color.copy(alpha = 0.20f))
+            .border(1.1.dp, color.copy(alpha = 0.78f), shape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
