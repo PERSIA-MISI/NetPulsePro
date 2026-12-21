@@ -24,10 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,8 +39,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.data.AppLanguage
@@ -150,7 +153,6 @@ fun CoreMonitorScreen(
             }
         }
 
-        // کارت سرعت لحظه ای شبکه
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -198,7 +200,6 @@ fun CoreMonitorScreen(
             }
         }
 
-        // انتخاب بازه زمانی هسته
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -211,7 +212,6 @@ fun CoreMonitorScreen(
             GlassChip(strings.monthly, selectedRange == TimeRange.MONTHLY, { onRangeChange(TimeRange.MONTHLY) })
         }
 
-        // فیلتر شبکه
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -277,7 +277,6 @@ fun CoreMonitorScreen(
             )
         }
 
-        // نمودار میله ای دوزنگ تعاملی (بنفش برای دانلود و سبز برای آپلود)
         StackedUsageBarChartCard(
             title = chartTitle,
             isHourly = isHourlyChart,
@@ -614,7 +613,20 @@ private fun StackedUsageBarChartCard(
 ) {
     val p = LocalGlassPalette.current
     val isFa = lang == AppLanguage.FA
-    var selectedIdx by remember(points) { mutableIntStateOf((points.size - 1).coerceAtLeast(0)) }
+
+    // ذخیره انتخاب بر اساس زمان واقعی هر میله تا با بروزرسانی 3 ثانیه ای هرگز نپرد
+    var selectedSlotMillis by remember(isHourly) { mutableStateOf<Long?>(null) }
+    val latestPoints by rememberUpdatedState(points)
+
+    val safeIdx = remember(points, selectedSlotMillis) {
+        if (points.isEmpty()) {
+            0
+        } else {
+            val target = selectedSlotMillis
+            val found = if (target != null) points.indexOfFirst { it.hourStartMillis == target } else -1
+            if (found >= 0) found else points.lastIndex
+        }
+    }
 
     GlassCard(accentColor = ChartDownloadPurple) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -624,7 +636,6 @@ private fun StackedUsageBarChartCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                // راهنمای رنگ ها: بنفش = دانلود، سبز = آپلود
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -642,8 +653,6 @@ private fun StackedUsageBarChartCard(
                     modifier = Modifier.padding(vertical = 20.dp)
                 )
             } else {
-                // پنل جزئیات میله انتخاب شده (دانلود، آپلود و مجموع)
-                val safeIdx = selectedIdx.coerceIn(0, points.lastIndex)
                 val sel = points[safeIdx]
                 val selRx = sel.rxFor(filter)
                 val selTx = sel.txFor(filter)
@@ -656,6 +665,7 @@ private fun StackedUsageBarChartCard(
                     if (isFa) "تاریخ \u200E$dateStr" else "Date $dateStr"
                 }
 
+                // کارت نمایش جزئیات میله انتخاب شده
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -673,7 +683,7 @@ private fun StackedUsageBarChartCard(
                         Text(
                             text = timeHeader,
                             color = p.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         GlassBadge(
@@ -700,108 +710,143 @@ private fun StackedUsageBarChartCard(
                     }
                 }
 
-                // نمودار میله ای لمسی (لمس یا کشیدن انگشت روی میله ها)
-                val maxVal = points.maxOf { it.totalFor(filter) }.coerceAtLeast(1L).toFloat()
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(135.dp)
-                        .pointerInput(points.size) {
-                            detectTapGestures { offset ->
-                                if (points.isNotEmpty() && size.width > 0) {
-                                    val idx = ((offset.x / size.width.toFloat()) * points.size)
-                                        .toInt()
-                                        .coerceIn(0, points.lastIndex)
-                                    selectedIdx = idx
+                // هم جهت کردن کامل میله های نمودار و برچسب ساعت ها (قدیمی تر در چپ تا جدیدتر در راست)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val maxVal = points.maxOf { it.totalFor(filter) }.coerceAtLeast(1L).toFloat()
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onPress = { offset ->
+                                        val list = latestPoints
+                                        if (list.isNotEmpty() && size.width > 0) {
+                                            val idx = ((offset.x / size.width.toFloat()) * list.size)
+                                                .toInt()
+                                                .coerceIn(0, list.lastIndex)
+                                            selectedSlotMillis = list[idx].hourStartMillis
+                                        }
+                                        tryAwaitRelease()
+                                    }
+                                )
+                            }
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, _ ->
+                                    val list = latestPoints
+                                    if (list.isNotEmpty() && size.width > 0) {
+                                        val idx = ((change.position.x / size.width.toFloat()) * list.size)
+                                            .toInt()
+                                            .coerceIn(0, list.lastIndex)
+                                        selectedSlotMillis = list[idx].hourStartMillis
+                                    }
                                 }
                             }
-                        }
-                        .pointerInput(points.size) {
-                            detectHorizontalDragGestures { change, _ ->
-                                if (points.isNotEmpty() && size.width > 0) {
-                                    val idx = ((change.position.x / size.width.toFloat()) * points.size)
-                                        .toInt()
-                                        .coerceIn(0, points.lastIndex)
-                                    selectedIdx = idx
-                                }
-                            }
-                        }
-                ) {
-                    val barCount = points.size
-                    val slotWidth = size.width / barCount
-                    val barWidth = (slotWidth * 0.66f).coerceIn(5f, 34f)
-                    val topPad = 10f
-                    val availH = size.height - topPad
+                    ) {
+                        val barCount = points.size
+                        val slotWidth = size.width / barCount
+                        val barWidth = (slotWidth * 0.66f).coerceIn(5f, 34f)
+                        val topPad = 10f
+                        val availH = size.height - topPad
 
-                    // خطوط راهنمای افقی پس زمینه
-                    for (g in 0..2) {
-                        val y = topPad + availH * (g / 2f)
-                        drawLine(
-                            color = p.glassBorder.copy(alpha = 0.22f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
+                        for (g in 0..2) {
+                            val y = topPad + availH * (g / 2f)
+                            drawLine(
+                                color = p.glassBorder.copy(alpha = 0.22f),
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1f
+                            )
+                        }
+
+                        points.forEachIndexed { idx, pt ->
+                            val rx = pt.rxFor(filter).toFloat()
+                            val tx = pt.txFor(filter).toFloat()
+                            val tot = rx + tx
+                            val left = idx * slotWidth + (slotWidth - barWidth) / 2f
+                            val isSel = idx == safeIdx
+
+                            if (tot <= 0f) {
+                                val minH = 5f
+                                drawRoundRect(
+                                    color = if (isSel) Color.White.copy(alpha = 0.85f) else p.glassSurfaceStrong,
+                                    topLeft = Offset(left, size.height - minH),
+                                    size = Size(barWidth, minH),
+                                    cornerRadius = CornerRadius(4f, 4f)
+                                )
+                            } else {
+                                val totalH = ((tot / maxVal) * availH).coerceAtLeast(10f)
+                                val rxFraction = (rx / tot).coerceIn(0f, 1f)
+                                var rxH = totalH * rxFraction
+                                var txH = totalH - rxH
+
+                                if (tx > 0f && txH < 6f) {
+                                    txH = 6f
+                                    rxH = (totalH - txH).coerceAtLeast(4f)
+                                }
+
+                                val alphaFactor = if (isSel) 1f else 0.78f
+                                val topY = size.height - (rxH + txH)
+
+                                if (rxH > 0f) {
+                                    drawRoundRect(
+                                        color = ChartDownloadPurple.copy(alpha = alphaFactor),
+                                        topLeft = Offset(left, size.height - rxH),
+                                        size = Size(barWidth, rxH),
+                                        cornerRadius = CornerRadius(5f, 5f)
+                                    )
+                                }
+
+                                if (txH > 0f) {
+                                    drawRoundRect(
+                                        color = ChartUploadGreen.copy(alpha = alphaFactor),
+                                        topLeft = Offset(left, topY),
+                                        size = Size(barWidth, txH),
+                                        cornerRadius = CornerRadius(5f, 5f)
+                                    )
+                                }
+
+                                if (isSel) {
+                                    drawRoundRect(
+                                        color = Color.White,
+                                        topLeft = Offset(left - 1.5f, topY - 1.5f),
+                                        size = Size(barWidth + 3f, rxH + txH + 3f),
+                                        cornerRadius = CornerRadius(6f, 6f),
+                                        style = Stroke(width = 2.4f)
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    points.forEachIndexed { idx, pt ->
-                        val rx = pt.rxFor(filter).toFloat()
-                        val tx = pt.txFor(filter).toFloat()
-                        val tot = rx + tx
-                        val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                        val isSel = idx == safeIdx
-
-                        if (tot <= 0f) {
-                            val minH = 5f
-                            drawRoundRect(
-                                color = if (isSel) Color.White.copy(alpha = 0.7f) else p.glassSurfaceStrong,
-                                topLeft = Offset(left, size.height - minH),
-                                size = Size(barWidth, minH),
-                                cornerRadius = CornerRadius(4f, 4f)
-                            )
-                        } else {
-                            val totalH = ((tot / maxVal) * availH).coerceAtLeast(10f)
-                            val rxFraction = (rx / tot).coerceIn(0f, 1f)
-                            var rxH = totalH * rxFraction
-                            var txH = totalH - rxH
-
-                            // تضمین دیده شدن بخش سبز آپلود حتی اگر مقدارش خیلی کمتر از دانلود باشد
-                            if (tx > 0f && txH < 6f) {
-                                txH = 6f
-                                rxH = (totalH - txH).coerceAtLeast(4f)
-                            }
-
-                            val alphaFactor = if (isSel) 1f else 0.78f
-                            val topY = size.height - (rxH + txH)
-
-                            // بخش پایین میله: دانلود به رنگ بنفش
-                            if (rxH > 0f) {
-                                drawRoundRect(
-                                    color = ChartDownloadPurple.copy(alpha = alphaFactor),
-                                    topLeft = Offset(left, size.height - rxH),
-                                    size = Size(barWidth, rxH),
-                                    cornerRadius = CornerRadius(5f, 5f)
-                                )
-                            }
-
-                            // بخش بالای میله: آپلود به رنگ سبز
-                            if (txH > 0f) {
-                                drawRoundRect(
-                                    color = ChartUploadGreen.copy(alpha = alphaFactor),
-                                    topLeft = Offset(left, topY),
-                                    size = Size(barWidth, txH),
-                                    cornerRadius = CornerRadius(5f, 5f)
-                                )
-                            }
-
-                            // کادر درخشان دور میله انتخاب شده
-                            if (isSel) {
-                                drawRoundRect(
-                                    color = Color.White,
-                                    topLeft = Offset(left - 1.5f, topY - 1.5f),
-                                    size = Size(barWidth + 3f, rxH + txH + 3f),
-                                    cornerRadius = CornerRadius(6f, 6f),
-                                    style = Stroke(width = 2.2f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        points.forEachIndexed { idx, pt ->
+                            val active = idx == safeIdx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (active) ChartDownloadPurple.copy(alpha = 0.40f) else p.glassSurface
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (active) Color.White.copy(alpha = 0.85f) else Color.Transparent,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { selectedSlotMillis = pt.hourStartMillis }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = pt.hourLabel,
+                                    color = if (active) Color.White else p.textSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -809,44 +854,10 @@ private fun StackedUsageBarChartCard(
                 }
 
                 Text(
-                    text = if (isFa) "انگشت خود را روی هر میله بگذارید یا بکشید تا جزئیات همان بازه نمایش داده شود" else "Tap or drag across bars to inspect Download & Upload",
+                    text = if (isFa) "میله‌ها از چپ (قدیمی‌تر) به راست (جدیدتر) هستند؛ روی هر میله بزنید یا انگشت بکشید تا ثابت بماند" else "Bars go Left (oldest) to Right (newest); tap or drag any bar to lock details",
                     color = p.textSecondary,
                     fontSize = 10.sp
                 )
-
-                // ردیف انتخاب سریع بازه ها زیر نمودار
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    points.forEachIndexed { idx, pt ->
-                        val active = idx == safeIdx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (active) ChartDownloadPurple.copy(alpha = 0.34f) else p.glassSurface
-                                )
-                                .border(
-                                    1.dp,
-                                    if (active) ChartDownloadPurple else Color.Transparent,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .clickable { selectedIdx = idx }
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = pt.hourLabel,
-                                color = if (active) Color.White else p.textSecondary,
-                                fontSize = 10.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
             }
         }
     }
