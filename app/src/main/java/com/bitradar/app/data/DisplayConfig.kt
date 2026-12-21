@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 
 enum class StatusBarSpeedMode {
+    TOTAL_FACTORY,
     BOTH,
     DOWNLOAD_ONLY,
     UPLOAD_ONLY
@@ -14,6 +15,13 @@ enum class StatusBarColor(val argb: Int) {
     YELLOW(0xFFFFD600.toInt()),
     RED(0xFFFF5252.toInt()),
     BLUE(0xFF38BDF8.toInt())
+}
+
+enum class FloatingSpeedSize(val sp: Float) {
+    FACTORY(11.5f),
+    MEDIUM(13.5f),
+    LARGE(15.5f),
+    XLARGE(18.0f)
 }
 
 enum class RefreshInterval(val seconds: Int) {
@@ -42,9 +50,10 @@ class DisplayConfigManager(context: Context) {
     var statusBarMode: StatusBarSpeedMode
         get() = runCatching {
             StatusBarSpeedMode.valueOf(
-                prefs.getString("sb_mode", StatusBarSpeedMode.BOTH.name) ?: StatusBarSpeedMode.BOTH.name
+                prefs.getString("sb_mode", StatusBarSpeedMode.TOTAL_FACTORY.name)
+                    ?: StatusBarSpeedMode.TOTAL_FACTORY.name
             )
-        }.getOrDefault(StatusBarSpeedMode.BOTH)
+        }.getOrDefault(StatusBarSpeedMode.TOTAL_FACTORY)
         set(value) = prefs.edit().putString("sb_mode", value.name).apply()
 
     var statusBarColor: StatusBarColor
@@ -54,6 +63,15 @@ class DisplayConfigManager(context: Context) {
             )
         }.getOrDefault(StatusBarColor.WHITE)
         set(value) = prefs.edit().putString("sb_color", value.name).apply()
+
+    var floatingSpeedSize: FloatingSpeedSize
+        get() = runCatching {
+            FloatingSpeedSize.valueOf(
+                prefs.getString("floating_size", FloatingSpeedSize.MEDIUM.name)
+                    ?: FloatingSpeedSize.MEDIUM.name
+            )
+        }.getOrDefault(FloatingSpeedSize.MEDIUM)
+        set(value) = prefs.edit().putString("floating_size", value.name).apply()
 
     var refreshInterval: RefreshInterval
         get() = runCatching {
@@ -108,9 +126,10 @@ class DisplayConfigManager(context: Context) {
         fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> if (fa) "مجموع (درشت مثل فابریک)" else "Total (Factory Size)"
                 StatusBarSpeedMode.BOTH -> if (fa) "دانلود و آپلود با هم" else "Download + Upload"
-                StatusBarSpeedMode.DOWNLOAD_ONLY -> if (fa) "فقط دانلود" else "Download Only"
-                StatusBarSpeedMode.UPLOAD_ONLY -> if (fa) "فقط آپلود" else "Upload Only"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> if (fa) "فقط دانلود (درشت)" else "Download Only (Large)"
+                StatusBarSpeedMode.UPLOAD_ONLY -> if (fa) "فقط آپلود (درشت)" else "Upload Only (Large)"
             }
         }
 
@@ -121,6 +140,16 @@ class DisplayConfigManager(context: Context) {
                 StatusBarColor.YELLOW -> if (fa) "زرد" else "Yellow"
                 StatusBarColor.RED -> if (fa) "قرمز" else "Red"
                 StatusBarColor.BLUE -> if (fa) "آبی" else "Blue"
+            }
+        }
+
+        fun floatingSizeLabel(size: FloatingSpeedSize, lang: AppLanguage): String {
+            val fa = lang == AppLanguage.FA
+            return when (size) {
+                FloatingSpeedSize.FACTORY -> if (fa) "فابریک" else "Compact"
+                FloatingSpeedSize.MEDIUM -> if (fa) "متوسط" else "Medium"
+                FloatingSpeedSize.LARGE -> if (fa) "درشت" else "Large"
+                FloatingSpeedSize.XLARGE -> if (fa) "خیلی درشت" else "Extra Large"
             }
         }
 
