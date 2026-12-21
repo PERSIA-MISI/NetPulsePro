@@ -43,7 +43,7 @@ object UnitFormatter {
         }
 
         val formatted = formatNumber(value, isFa)
-        return "$formatted $label"
+        return "\u200E$formatted $label"
     }
 
     private fun autoByte(bytes: Double, isFa: Boolean, isSpeed: Boolean): Pair<Double, String> {
@@ -104,28 +104,17 @@ object UnitFormatter {
     }
 
     fun formatNumber(value: Double, isFa: Boolean): String {
-        val raw = when {
+        return when {
             value == 0.0 -> "0"
             value < 0.01 -> String.format(Locale.US, "%.4f", value)
             value < 1.0 -> String.format(Locale.US, "%.3f", value)
             value < 100.0 -> String.format(Locale.US, "%.2f", value)
             else -> String.format(Locale.US, "%.1f", value)
         }
-        return if (isFa) toPersianDigits(raw) else raw
     }
 
-    fun toPersianDigits(input: String): String {
-        val faDigits = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
-        val sb = StringBuilder(input.length)
-        for (ch in input) {
-            if (ch in '0'..'9') {
-                sb.append(faDigits[ch - '0'])
-            } else {
-                sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
+    // اعداد در هر دو زبان به صورت انگلیسی نمایش داده می شوند
+    fun toPersianDigits(input: String): String = input
 
     fun unitDisplayName(unit: DisplayUnit, lang: AppLanguage): String {
         val isFa = lang == AppLanguage.FA
