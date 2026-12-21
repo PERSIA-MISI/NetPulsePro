@@ -43,6 +43,7 @@ import com.bitradar.app.data.AppLanguage
 import com.bitradar.app.data.AppStrings
 import com.bitradar.app.data.DisplayConfigManager
 import com.bitradar.app.data.DisplayUnit
+import com.bitradar.app.data.FloatingSpeedSize
 import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.RefreshInterval
 import com.bitradar.app.data.StatusBarColor
@@ -76,6 +77,8 @@ fun SettingsScreen(
     onStatusBarColorChange: (StatusBarColor) -> Unit,
     floatingOverlayEnabled: Boolean,
     onFloatingOverlayChange: (Boolean) -> Unit,
+    floatingSpeedSize: FloatingSpeedSize,
+    onFloatingSpeedSizeChange: (FloatingSpeedSize) -> Unit,
     hasOverlayPerm: Boolean,
     onOpenOverlayPerm: () -> Unit,
     refreshInterval: RefreshInterval,
@@ -216,15 +219,36 @@ fun SettingsScreen(
             }
         }
 
-        // 3- نوار سرعت شناور رنگی بالای صفحه، رنگ و بازه بروزرسانی
+        // 3- نوار سرعت بالای صفحه، اندازه فونت، رنگ و بازه بروزرسانی
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isFa) "نوار سرعت بالای صفحه (شناور رنگی) و زمان گزارش‌دهی" else "Top Floating Speed Bar & Refresh Interval",
+                    text = if (isFa) "نوار سرعت بالای صفحه (کنار ساعت و شناور رنگی)" else "Top Speed Meter (Status Bar & Floating)",
                     color = p.primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
+
+                Text(
+                    text = if (isFa) "حالت نمایش سرعت در بالای صفحه" else "Speed Display Mode",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBarSpeedMode.entries.forEach { mode ->
+                        GlassChip(
+                            text = DisplayConfigManager.modeLabel(mode, lang),
+                            selected = statusBarMode == mode,
+                            onClick = { onStatusBarModeChange(mode) }
+                        )
+                    }
+                }
 
                 SettingSwitchRow(
                     title = if (isFa) "نوار سرعت شناور رنگی روی بالای صفحه" else "Floating Colored Speed Bar on Top",
@@ -253,22 +277,21 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = if (isFa) "حالت نمایش سرعت در بالای صفحه" else "Speed Display Mode",
+                    text = if (isFa) "اندازه فونت نوار سرعت شناور" else "Floating Speed Font Size",
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StatusBarSpeedMode.entries.forEach { mode ->
+                    FloatingSpeedSize.entries.forEach { sz ->
                         GlassChip(
-                            text = DisplayConfigManager.modeLabel(mode, lang),
-                            selected = statusBarMode == mode,
-                            onClick = { onStatusBarModeChange(mode) }
+                            text = DisplayConfigManager.floatingSizeLabel(sz, lang),
+                            selected = floatingSpeedSize == sz,
+                            onClick = { onFloatingSpeedSizeChange(sz) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -616,24 +639,24 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "1- تب هسته و نمودار دوزنگ" to "آمار واقعی دانلود، آپلود و مجموع وای‌فای و دیتای سیم‌کارت را مستقیم از هسته اندروید در بازه‌های ساعتی، 24 ساعته، هفتگی و ماهانه نشان می‌دهد. روی نمودار پایین صفحه، رنگ بنفش نشان‌دهنده دانلود و رنگ سبز نشان‌دهنده آپلود است؛ با گذاشتن یا کشیدن انگشت روی هر میله، جزئیات دقیق آن ساعت یا روز نمایش داده می‌شود.",
-            "2- فیلتر هوشمند فیلترشکن (مانند V2RayNG)" to "بیت‌رادار با کالیبراسیون خودکار نسبت به هسته اندروید، ترافیک تکراری تونل‌های مجازی را حذف می‌کند تا سرعت و مصرف واقعی ثبت شود.",
+            "1- تب هسته و نمودار دوزنگ" to "آمار واقعی دانلود، آپلود و مجموع وای‌فای و دیتای سیم‌کارت را مستقیم از هسته اندروید در بازه‌های ساعتی، 24 ساعته، هفتگی و ماهانه نشان می‌دهد. روی نمودار پایین صفحه، رنگ بنفش نشان‌دهنده دانلود و رنگ سبز نشان‌دهنده آپلود است؛ با گذاشتن یا کشیدن انگشت روی هر میله، جزئیات دقیق آن ساعت یا روز ثابت می‌ماند.",
+            "2- فیلتر هوشمند فیلترشکن (مانند V2RayNG)" to "بیت‌رادار ترافیک تکراری تونل‌های مجازی را حذف می‌کند تا سرعت و مصرف واقعی ثبت شود.",
             "3- تب شمارنده (شمارنده دستی قابل ریست)" to "کاملاً مستقل از آمار هسته است. هر زمان می‌توانید وای‌فای، دیتا یا هر دو را صفر کنید و مصرف دقیق بازه دلخواهتان را بسنجید.",
             "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را به تفکیک وای‌فای و دیتا نمایش می‌دهد.",
             "5- تب تست سرعت، پینگ و جیتر" to "تست فقط دانلود، فقط آپلود یا هر دو با حجم‌های 10، 50، 100 و 200 مگابایت، حالت تک‌کانکشنه یا چندکانکشنه (4 و 8) روی سرورهای ایران و خارج و همچنین پینگ و جیتر آی‌پی دلخواه (مثل 8.8.8.8).",
-            "6- تب رادار وای‌فای و آنتن موبایل" to "در بخش وای‌فای با روشن کردن بوق رادار صوتی، با نزدیک شدن به مودم صدای بوق بلندتر و تندتر می‌شود. در بخش آنتن موبایل نیز شاخص‌های RSRP، RSRQ، SINR، RSSI، CQI، ASU و مشخصات دکل مخابراتی (PCI، TAC، Cell ID و باند فرکانسی) نمایش داده می‌شود.",
-            "7- نوار سرعت شناور رنگی و ویجت" to "از بخش تنظیمات، اجازه نمایش روی برنامه‌ها را فعال کنید تا نوار سرعت رنگی با فونت درشت روی بالای صفحه نمایش داده شود و با انگشت آن را هر کجای بالای صفحه خواستید قرار دهید. از ویجت‌های گوشی نیز ویجت شیشه‌ای بیت‌رادار را به صفحه اصلی اضافه کنید.",
+            "6- تب رادار وای‌فای و آنتن موبایل" to "در بخش وای‌فای با روشن کردن بوق رادار صوتی، با نزدیک شدن به مودم صدای بوق بلندتر و تندتر می‌شود. در بخش آنتن موبایل نیز شاخص‌های RSRP، RSRQ، SINR، RSSI، CQI، ASU و مشخصات دکل مخابراتی نمایش داده می‌شود.",
+            "7- سرعت‌سنج درشت کنار ساعت، نوار شناور و ویجت" to "برای درشت‌ترین حالت کنار ساعت (مثل فابریک گوشی)، گزینه «مجموع (درشت مثل فابریک)» یا «فقط دانلود» را انتخاب کنید. همچنین می‌توانید اندازه فونت و رنگ نوار سرعت شناور را در تنظیمات تغییر داده و با انگشت آن را در بالای صفحه جابه‌جا کنید.",
             "8- امنیت و حریم خصوصی" to "بیت‌رادار صددرصد آفلاین و امن است و هیچ اطلاعاتی به هیچ سروری ارسال نمی‌کند."
         )
     } else {
         listOf(
-            "1. Core Tab & Dual-Color Chart" to "Queries real Wi-Fi & Mobile Download/Upload stats directly from the Android kernel across Hourly, 24h, Weekly, and Monthly windows. On the chart, Purple = Download and Green = Upload; tap or drag across bars to see exact values.",
-            "2. Smart VPN Deduplication (e.g. V2RayNG)" to "Automatically calibrates against the Android kernel to eliminate VPN double-counting and false speeds.",
+            "1. Core Tab & Dual-Color Chart" to "Queries real Wi-Fi & Mobile Download/Upload stats directly from the Android kernel across Hourly, 24h, Weekly, and Monthly windows. On the chart, Purple = Download and Green = Upload; tap or drag any bar to lock details.",
+            "2. Smart VPN Deduplication (e.g. V2RayNG)" to "Eliminates VPN double-counting and false speeds.",
             "3. Counter Tab (Independent Resettable Counter)" to "Completely separate from Core stats. Reset Wi-Fi, Mobile, or All anytime; persists across reboots.",
             "4. Apps Tab" to "Displays per-app Download and Upload usage separately for Wi-Fi and Mobile.",
             "5. Speed, Ping & Jitter Tab" to "Supports Download Only, Upload Only, or Both with 10/50/100/200 MB sizes, 1/4/8 connections, Iran & Global servers, and custom IP/DNS ping.",
-            "6. Wi-Fi Audio Radar & Mobile Signal Tab" to "Walk around with Wi-Fi Audio Sonar Beep enabled (louder & faster near router). Mobile Signal shows RSRP, RSRQ, SINR, RSSI, CQI, ASU, and Tower PCI/TAC/Cell ID/Band.",
-            "7. Floating Colored Speed Bar & Widget" to "Grant overlay permission in Settings to show the draggable, colored, large-font speed bar on top of all apps, and add the glass widget to your home screen.",
+            "6. Wi-Fi Audio Radar & Mobile Signal Tab" to "Walk around with Wi-Fi Audio Sonar Beep enabled. Mobile Signal shows RSRP, RSRQ, SINR, RSSI, CQI, ASU, and Tower info.",
+            "7. Factory-Size Status Bar Icon, Floating Bar & Widget" to "Choose 'Total (Factory Size)' or 'Download Only' for the largest status bar icon next to the clock, and customize the floating colored bar font size and position.",
             "8. Privacy & Security" to "All statistics stay strictly offline on your device. Zero tracking."
         )
     }
