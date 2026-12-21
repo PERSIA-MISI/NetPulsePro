@@ -21,7 +21,10 @@ import com.bitradar.app.data.TrafficBytes
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.WidgetCoreScope
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class PhysicalCounterSample(
     val valid: Boolean,
@@ -189,7 +192,6 @@ class CoreTrafficEngine(
         val activeNet = getActivePhysicalNetwork()
 
         if (activeNet == NetworkFilter.MOBILE) {
-            // روی دیتای سیم کارت فقط شمارنده فیزیکی موبایل معتبر است و ترافیک تونل مجازی حذف می شود
             return CombinedTraffic(
                 wifi = TrafficBytes(0L, 0L),
                 mobile = TrafficBytes(dMobRx, dMobTx)
@@ -230,7 +232,6 @@ class CoreTrafficEngine(
                 if (idx <= 0) return@forEachLine
                 val iface = line.substring(0, idx).trim().lowercase()
 
-                // حذف کامل رابط های مجازی، تونل فیلترشکن و رابط های تکراری سخت افزاری
                 if (iface.startsWith("lo") ||
                     iface.startsWith("tun") ||
                     iface.startsWith("tap") ||
@@ -271,7 +272,6 @@ class CoreTrafficEngine(
                 return null
             }
 
-            // برای وای فای فقط کارت شبکه اصلی wlan0 خوانده می شود تا جمع تکراری رخ ندهد
             val mainWifi = wifiIfaces["wlan0"]
                 ?: wifiIfaces.values.maxByOrNull { it.first + it.second }
                 ?: Pair(0L, 0L)
@@ -342,6 +342,63 @@ class CoreTrafficEngine(
         return stats.wifi.totalBytes
     }
 
+    fun queryCoreChartPoints(range: TimeRange): List<HourlyPoint> {
+        return when (range) {
+            TimeRange.HOURLY, TimeRange.DAILY -> queryCore24HourChart()
+            TimeRange.WEEKLY -> queryDailyChart(days = 7, includeMonth = true)
+            TimeRange.MONTHLY -> queryDailyChart(days = 30, includeMonth = false)
+        }
+    }
+
+    private fun queryDailyChart(days: Int, includeMonth: Boolean): List<HourlyPoint> {
+        val now = System.currentTimeMillis()
+        val useOs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            PermissionHelper.hasUsageStatsPermission(context)
+        val sdf = SimpleDateFormat(if (includeMonth) "MM/dd" else "dd", Locale.US)
+
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val todayStart = cal.timeInMillis
+        val points = ArrayList<HourlyPoint>(days)
+
+        for (offset in (days - 1) downTo 0) {
+            val dayCal = Calendar.getInstance().apply {
+                timeInMillis = todayStart
+                add(Calendar.DAY_OF_YEAR, -offset)
+            }
+            val dStart = dayCal.timeInMillis
+            val nextCal = Calendar.getInstance().apply {
+                timeInMillis = dStart
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+            val dEnd = if (offset == 0) now else (nextCal.timeInMillis - 1L)
+
+            val traffic = if (useOs) {
+                val os = queryOsDeviceStats(dStart, dEnd)
+                if (os.grandTotal > 0L) os else db.queryRange("core_hourly", dStart, dEnd)
+            } else {
+                db.queryRange("core_hourly", dStart, dEnd)
+            }
+
+            points.add(
+                HourlyPoint(
+                    hourStartMillis = dStart,
+                    hourLabel = sdf.format(Date(dStart)),
+                    wifiRx = traffic.wifi.rxBytes,
+                    wifiTx = traffic.wifi.txBytes,
+                    mobileRx = traffic.mobile.rxBytes,
+                    mobileTx = traffic.mobile.txBytes
+                )
+            )
+        }
+        return points
+    }
+
     fun queryCore24HourChart(): List<HourlyPoint> {
         val now = System.currentTimeMillis()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
@@ -370,93 +427,96 @@ class CoreTrafficEngine(
     }
 
     fun queryPerAppUsage(range: TimeRange): List<AppUsageItem> {
-        val (start, end) = getTimeWindow(range)
-        val vpnUids = getVpnAppUids()
-        val pm = context.packageManager
+        return runCatching {
+            val (start, end) = getTimeWindow(range)
+            val vpnUids = getVpnAppUids()
+            val pm = context.packageManager
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
-            val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
-            if (nsm != null) {
-                val map = mutableMapOf<Int, LongArray>()
-                collectPerAppBuckets(nsm, ConnectivityManager.TYPE_WIFI, null, start, end, map, isWifi = true)
-                val mobileAdded = collectPerAppBuckets(
-                    nsm,
-                    ConnectivityManager.TYPE_MOBILE,
-                    null,
-                    start,
-                    end,
-                    map,
-                    isWifi = false
-                )
-                if (!mobileAdded) {
-                    val subId = getLegacySubscriberId()
-                    if (subId != null) {
-                        collectPerAppBuckets(
-                            nsm,
-                            ConnectivityManager.TYPE_MOBILE,
-                            subId,
-                            start,
-                            end,
-                            map,
-                            isWifi = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+                val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                if (nsm != null) {
+                    val map = mutableMapOf<Int, LongArray>()
+                    collectPerAppBuckets(nsm, ConnectivityManager.TYPE_WIFI, null, start, end, map, isWifi = true)
+                    val mobileAdded = collectPerAppBuckets(
+                        nsm,
+                        ConnectivityManager.TYPE_MOBILE,
+                        null,
+                        start,
+                        end,
+                        map,
+                        isWifi = false
+                    )
+                    if (!mobileAdded) {
+                        val subId = getLegacySubscriberId()
+                        if (subId != null) {
+                            collectPerAppBuckets(
+                                nsm,
+                                ConnectivityManager.TYPE_MOBILE,
+                                subId,
+                                start,
+                                end,
+                                map,
+                                isWifi = false
+                            )
+                        }
+                    }
+
+                    val list = mutableListOf<AppUsageItem>()
+                    for ((uid, arr) in map) {
+                        val total = arr[0] + arr[1] + arr[2] + arr[3]
+                        if (total <= 0L) continue
+                        val pkgs = runCatching { pm.getPackagesForUid(uid) }.getOrNull()
+                        val pkg = pkgs?.firstOrNull() ?: "uid.$uid"
+                        val label = resolveAppName(pm, uid, pkg)
+                        list.add(
+                            AppUsageItem(
+                                packageName = pkg,
+                                appName = label,
+                                uid = uid,
+                                wifiRx = arr[0],
+                                wifiTx = arr[1],
+                                mobileRx = arr[2],
+                                mobileTx = arr[3],
+                                isVpnApp = vpnUids.contains(uid)
+                            )
                         )
                     }
+                    return@runCatching list.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
                 }
-
-                val list = mutableListOf<AppUsageItem>()
-                for ((uid, arr) in map) {
-                    val total = arr[0] + arr[1] + arr[2] + arr[3]
-                    if (total <= 0L) continue
-                    val pkgs = pm.getPackagesForUid(uid)
-                    val pkg = pkgs?.firstOrNull() ?: "uid.$uid"
-                    val label = resolveAppName(pm, uid, pkg)
-                    list.add(
-                        AppUsageItem(
-                            packageName = pkg,
-                            appName = label,
-                            uid = uid,
-                            wifiRx = arr[0],
-                            wifiTx = arr[1],
-                            mobileRx = arr[2],
-                            mobileTx = arr[3],
-                            isVpnApp = vpnUids.contains(uid)
-                        )
-                    )
-                }
-                return list.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
             }
-        }
 
-        val fallbackList = mutableListOf<AppUsageItem>()
-        runCatching {
-            val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            // حالت جایگزین بدون کلید تکراری (یکتا بر اساس UID)
+            val fallbackByUid = mutableMapOf<Int, AppUsageItem>()
+            val apps = runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }.getOrDefault(emptyList())
             for (app in apps) {
+                if (fallbackByUid.containsKey(app.uid)) continue
                 val rx = TrafficStats.getUidRxBytes(app.uid).coerceAtLeast(0L)
                 val tx = TrafficStats.getUidTxBytes(app.uid).coerceAtLeast(0L)
                 if (rx + tx <= 0L) continue
                 val label = runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(app.packageName)
-                fallbackList.add(
-                    AppUsageItem(
-                        packageName = app.packageName,
-                        appName = label,
-                        uid = app.uid,
-                        wifiRx = rx,
-                        wifiTx = tx,
-                        mobileRx = 0L,
-                        mobileTx = 0L,
-                        isVpnApp = vpnUids.contains(app.uid)
-                    )
+                fallbackByUid[app.uid] = AppUsageItem(
+                    packageName = app.packageName,
+                    appName = label,
+                    uid = app.uid,
+                    wifiRx = rx,
+                    wifiTx = tx,
+                    mobileRx = 0L,
+                    mobileTx = 0L,
+                    isVpnApp = vpnUids.contains(app.uid)
                 )
             }
-        }
-        return fallbackList.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
+            fallbackByUid.values.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
+        }.getOrDefault(emptyList())
     }
 
     private fun resolveAppName(pm: PackageManager, uid: Int, pkg: String): String {
         if (uid == 0) return "Android OS / Kernel"
         if (uid == 1000) return "Android System"
-        if (uid == NetworkStats.Bucket.UID_TETHERING) return "Hotspot / Tethering"
-        if (uid == NetworkStats.Bucket.UID_REMOVED) return "Removed Apps"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            if (uid == NetworkStats.Bucket.UID_TETHERING) return "Hotspot / Tethering"
+            if (uid == NetworkStats.Bucket.UID_REMOVED) return "Removed Apps"
+        }
+        if (uid < 0) return "System ($uid)"
         return runCatching {
             val info = pm.getApplicationInfo(pkg, 0)
             pm.getApplicationLabel(info).toString()
@@ -511,7 +571,7 @@ class CoreTrafficEngine(
             val hStart = startHour + i * 3600L * 1000L
             val hEnd = if (i == 23) now else hStart + 3600L * 1000L
             cal.timeInMillis = hStart
-            val label = String.format("%02d", cal.get(Calendar.HOUR_OF_DAY))
+            val label = String.format(Locale.US, "%02d", cal.get(Calendar.HOUR_OF_DAY))
 
             val wifi = queryDeviceBucket(nsm, ConnectivityManager.TYPE_WIFI, null, hStart, hEnd)
             var mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, null, hStart, hEnd)
