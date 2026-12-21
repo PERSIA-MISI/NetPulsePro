@@ -74,6 +74,10 @@ fun SettingsScreen(
     onStatusBarModeChange: (StatusBarSpeedMode) -> Unit,
     statusBarColor: StatusBarColor,
     onStatusBarColorChange: (StatusBarColor) -> Unit,
+    floatingOverlayEnabled: Boolean,
+    onFloatingOverlayChange: (Boolean) -> Unit,
+    hasOverlayPerm: Boolean,
+    onOpenOverlayPerm: () -> Unit,
     refreshInterval: RefreshInterval,
     onRefreshIntervalChange: (RefreshInterval) -> Unit,
     widgetCoreScope: WidgetCoreScope,
@@ -114,7 +118,6 @@ fun SettingsScreen(
     ) {
         GlassSectionTitle(title = strings.settingsTitle)
 
-        // دکمه های راهنمای جامع و ویزارد سه دسترسی ضروری
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -126,13 +129,13 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f)
             )
             GlassButton(
-                text = if (isFa) "راه‌اندازی ۳ دسترسی" else "3-Step Setup",
+                text = if (isFa) "راه‌اندازی 3 دسترسی" else "3-Step Setup",
                 onClick = onOpenSetupWizard,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // ۱- ظاهر، دو سبک تم شیشه ای، حالت شب و زبان
+        // 1- ظاهر، دو سبک تم شیشه ای و زبان
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -174,7 +177,7 @@ fun SettingsScreen(
             }
         }
 
-        // ۲- واحد اندازه گیری بیت و بایت در کل برنامه
+        // 2- واحد اندازه گیری بیت و بایت
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.unitsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -213,18 +216,44 @@ fun SettingsScreen(
             }
         }
 
-        // ۳- تنظیمات نوار سرعت بالای صفحه، رنگ و بازه بروزرسانی گزارش دهنده
+        // 3- نوار سرعت شناور رنگی بالای صفحه، رنگ و بازه بروزرسانی
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isFa) "نوار سرعت بالای صفحه و زمان گزارش‌دهی" else "Status Bar Speed & Refresh Interval",
+                    text = if (isFa) "نوار سرعت بالای صفحه (شناور رنگی) و زمان گزارش‌دهی" else "Top Floating Speed Bar & Refresh Interval",
                     color = p.primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
 
+                SettingSwitchRow(
+                    title = if (isFa) "نوار سرعت شناور رنگی روی بالای صفحه" else "Floating Colored Speed Bar on Top",
+                    subtitle = if (isFa) {
+                        "با فونت درشت و رنگ دلخواه روی همه برنامه‌ها نمایش داده می‌شود و با انگشت قابل جابه‌جایی است"
+                    } else {
+                        "Shows large colored live speed over all apps; drag with finger to reposition"
+                    },
+                    checked = floatingOverlayEnabled,
+                    onCheckedChange = { checked ->
+                        if (checked && !hasOverlayPerm) {
+                            onOpenOverlayPerm()
+                        } else {
+                            onFloatingOverlayChange(checked)
+                        }
+                    }
+                )
+
+                if (!hasOverlayPerm) {
+                    GlassButton(
+                        text = if (isFa) "دادن اجازه نمایش روی برنامه‌ها (برای نوار سرعت رنگی)" else "Grant Display Over Other Apps Permission",
+                        onClick = onOpenOverlayPerm,
+                        isPrimary = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Text(
-                    text = if (isFa) "حالت نمایش سرعت در بالای صفحه (با درشت‌ترین فونت)" else "Status Bar Speed Display Mode",
+                    text = if (isFa) "حالت نمایش سرعت در بالای صفحه" else "Speed Display Mode",
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -245,7 +274,7 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = if (isFa) "رنگ نمایش سرعت (در نوار اعلان و ویجت)" else "Speed Display Color",
+                    text = if (isFa) "رنگ نوار سرعت شناور، اعلان و ویجت" else "Floating Bar, Notification & Widget Color",
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -312,7 +341,7 @@ fun SettingsScreen(
             }
         }
 
-        // ۴- تنظیمات اختصاصی ویجت صفحه اصلی
+        // 4- تنظیمات ویجت صفحه اصلی
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -349,7 +378,7 @@ fun SettingsScreen(
             }
         }
 
-        // ۵- موتور فیلترشکن و نوار اعلان زنده
+        // 5- موتور فیلترشکن و اعلان زنده
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.engineSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -368,7 +397,7 @@ fun SettingsScreen(
             }
         }
 
-        // ۶- آلارم سقف مصرف اینترنت
+        // 6- آلارم سقف مصرف اینترنت
         GlassCard(accentColor = p.warning) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.alarmSection, color = p.warning, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -412,9 +441,9 @@ fun SettingsScreen(
                     listOf(500L, 1024L, 2048L, 5120L, 10240L).forEach { mb ->
                         val lbl = if (mb >= 1024L) {
                             val gb = mb / 1024L
-                            if (isFa) "${UnitFormatter.toPersianDigits(gb.toString())} گیگ" else "$gb GB"
+                            if (isFa) "\u200E$gb گیگ" else "$gb GB"
                         } else {
-                            if (isFa) "${UnitFormatter.toPersianDigits(mb.toString())} مگ" else "$mb MB"
+                            if (isFa) "\u200E$mb مگ" else "$mb MB"
                         }
                         GlassChip(
                             text = lbl,
@@ -448,13 +477,19 @@ fun SettingsScreen(
             }
         }
 
-        // ۷- مدیریت تمام دسترسی ها و جلوگیری از توقف در پس زمینه
+        // 7- مدیریت تمام دسترسی ها و جلوگیری از توقف در پس زمینه
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.permissionsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
                 PermissionRow(strings.permUsage, hasUsagePerm, strings, onOpenUsage)
                 PermissionRow(strings.permBattery, hasBatteryExemption, strings, onOpenBattery)
+                PermissionRow(
+                    title = if (isFa) "نمایش روی برنامه‌ها (نوار سرعت شناور رنگی)" else "Display Over Other Apps (Floating Speed Bar)",
+                    granted = hasOverlayPerm,
+                    strings = strings,
+                    onClick = onOpenOverlayPerm
+                )
                 PermissionRow(
                     title = if (isFa) "غیرفعال‌سازی توقف در زمان بیکاری" else "Disable Pause App When Unused",
                     granted = hasKeepAlive,
@@ -474,7 +509,6 @@ fun SettingsScreen(
             }
         }
 
-        // کارت تضمین امنیت و حریم خصوصی
         GlassCard(accentColor = p.success) {
             Text(
                 text = "🔒 ${strings.securityNote}",
@@ -507,7 +541,7 @@ fun InitialSetupDialog(
         containerColor = p.bgMid,
         title = {
             Text(
-                text = if (isFa) "راه‌اندازی ۳ دسترسی ضروری" else "Essential 3-Step Setup",
+                text = if (isFa) "راه‌اندازی 3 دسترسی ضروری" else "Essential 3-Step Setup",
                 color = p.textPrimary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 16.sp
@@ -520,7 +554,7 @@ fun InitialSetupDialog(
             ) {
                 Text(
                     text = if (isFa) {
-                        "برای اینکه بیت‌رادار آمار واقعی هسته اندروید را دقیق بخواند و در پس‌زمینه هرگز خاموش نشود، لطفاً این ۳ مورد را فعال کنید:"
+                        "برای اینکه بیت‌رادار آمار واقعی هسته اندروید را دقیق بخواند و در پس‌زمینه هرگز خاموش نشود، لطفاً این 3 مورد را فعال کنید:"
                     } else {
                         "To read exact Android kernel traffic and keep monitoring alive in the background, please enable these 3 settings:"
                     },
@@ -529,7 +563,7 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "۱- دسترسی به آمار دیتای هسته و برنامه‌ها" else "1. Usage Data Access",
+                    stepTitle = if (isFa) "1- دسترسی به آمار دیتای هسته و برنامه‌ها" else "1. Usage Data Access",
                     desc = if (isFa) "برای خواندن مصرف واقعی وای‌فای، دیتا و تک‌تک برنامه‌ها" else "Required to query Android Core & per-app traffic",
                     done = hasUsagePerm,
                     btnText = if (isFa) "فعال‌سازی" else "Enable",
@@ -538,8 +572,8 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "۲- خروج از بهینه‌سازی مصرف باتری" else "2. Ignore Battery Optimization",
-                    desc = if (isFa) "جلوگیری از بسته شدن سرویس سرعت و شمارنده دستی" else "Prevents Android from killing live speed monitoring",
+                    stepTitle = if (isFa) "2- خروج از بهینه‌سازی مصرف باتری" else "2. Ignore Battery Optimization",
+                    desc = if (isFa) "گزینه بدون محدودیت را انتخاب کنید تا سرویس سرعت و شمارنده دستی بسته نشود" else "Select 'No restrictions' to prevent Android from killing monitoring",
                     done = hasBatteryExemption,
                     btnText = if (isFa) "تنظیم باتری" else "Allow",
                     doneText = if (isFa) "انجام شد" else "Done",
@@ -547,7 +581,7 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "۳- عدم توقف برنامه در زمان بیکاری" else "3. Disable Pause When Unused",
+                    stepTitle = if (isFa) "3- عدم توقف برنامه در زمان بیکاری" else "3. Disable Pause When Unused",
                     desc = if (isFa) "گزینه توقف فعالیت در زمان بیکاری را خاموش و شروع خودکار را روشن کنید" else "Disable 'Pause app activity if unused' & allow background auto-start",
                     done = hasKeepAlive,
                     btnText = if (isFa) "تنظیم بیکاری" else "Configure",
@@ -582,25 +616,25 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "۱- تب هسته (آمار مستقیم هسته اندروید)" to "این بخش کاملاً مستقل است و آمار واقعی دانلود، آپلود و مجموع وای‌فای و دیتای سیم‌کارت را مستقیم از هسته سیستم‌عامل در بازه‌های ساعتی، ۲۴ ساعته، هفتگی و ماهانه استعلام می‌گیرد. نمودار ۲۴ ساعته پایین صفحه کمک می‌کند مصرف‌های مشکوک در زمان خواب را دقیق شناسایی کنید.",
-            "۲- فیلتر هوشمند فیلترشکن (مانند V2RayNG)" to "بسیاری از برنامه‌های بازار هنگام روشن بودن فیلترشکن، ترافیک را دو برابر حساب می‌کنند. بیت‌رادار با خواندن مستقیم رابط فیزیکی شبکه و حذف ترافیک تکراری تونل مجازی، سرعت و مصرف واقعی را نمایش می‌دهد.",
-            "۳- تب شمارنده (شمارنده دستی قابل ریست)" to "این بخش کاملاً جدا از آمار هسته است. هر زمان (مثلاً اول هر ماه یا قبل از شروع دانلود) می‌توانید وای‌فای، دیتا یا هر دو را صفر کنید و مصرف دقیق همان بازه را ببینید. این آمار در دیتابیس داخلی ذخیره می‌شود و با خاموش و روشن شدن گوشی پاک نمی‌شود.",
-            "۴- تب برنامه‌ها (مصرف تک‌تک اپلیکیشن‌ها)" to "میزان دانلود و آپلود هر اپلیکیشن را جداگانه روی وای‌فای و دیتا نمایش می‌دهد. توجه: هنگام روشن بودن فیلترشکن، خود اندروید ترافیک خروجی را به نام برنامه فیلترشکن ثبت می‌کند که با برچسب VPN مشخص می‌شود.",
-            "۵- تب تست (اسپید تست، پینگ و جیتر)" to "می‌توانید فقط دانلود، فقط آپلود یا هر دو را با حجم‌های ۱۰، ۵۰، ۱۰۰ یا ۲۰۰ مگابایت و به صورت تک‌کانکشنه یا چندکانکشنه (۴ و ۸) روی سرورهای داخل ایران و خارج تست کنید. در پایین همین بخش می‌توانید هر آی‌پی یا دی‌ان‌اس دلخواه (مثل 8.8.8.8) را برای پینگ و جیتر وارد کنید.",
-            "۶- تب رادار (رادار وای‌فای با بوق صوتی و آنتن موبایل)" to "در بخش وای‌فای می‌توانید هنگام راه رفتن در گوشه‌های خانه قدرت سیگنال (dBm)، درصد کیفیت، باند و کانال را ببینید. با روشن کردن «بوق رادار صوتی»، هرچه به مودم نزدیک‌تر و سیگنال قوی‌تر شود، صدای بوق بلندتر و تندتر می‌شود. در بخش آنتن موبایل نیز شاخص‌های مهندسی RSRP، RSRQ، SINR و نسل شبکه نمایش داده می‌شود.",
-            "۷- ویجت صفحه اصلی، نوار بالا و بازه گزارش‌دهی" to "از لیست ویجت‌های گوشی خود، ویجت شیشه‌ای بیت‌رادار را به صفحه اصلی اضافه کنید. در تنظیمات می‌توانید مشخص کنید ویجت کدام بازه هسته (ساعتی، روزانه، هفتگی یا ماهانه) و شمارنده دستی را نشان دهد، همچنین رنگ، حالت نمایش سرعت بالای صفحه و بازه به‌روزرسانی (آنی تا ۵ دقیقه) را تنظیم کنید.",
-            "۸- امنیت و حریم خصوصی" to "بیت‌رادار صددرصد آفلاین و امن کار می‌کند؛ هیچ سروری برای جمع‌آوری اطلاعات ندارد و هیچ داده‌ای از گوشی شما خارج نمی‌شود."
+            "1- تب هسته و نمودار دوزنگ" to "آمار واقعی دانلود، آپلود و مجموع وای‌فای و دیتای سیم‌کارت را مستقیم از هسته اندروید در بازه‌های ساعتی، 24 ساعته، هفتگی و ماهانه نشان می‌دهد. روی نمودار پایین صفحه، رنگ بنفش نشان‌دهنده دانلود و رنگ سبز نشان‌دهنده آپلود است؛ با گذاشتن یا کشیدن انگشت روی هر میله، جزئیات دقیق آن ساعت یا روز نمایش داده می‌شود.",
+            "2- فیلتر هوشمند فیلترشکن (مانند V2RayNG)" to "بیت‌رادار با کالیبراسیون خودکار نسبت به هسته اندروید، ترافیک تکراری تونل‌های مجازی را حذف می‌کند تا سرعت و مصرف واقعی ثبت شود.",
+            "3- تب شمارنده (شمارنده دستی قابل ریست)" to "کاملاً مستقل از آمار هسته است. هر زمان می‌توانید وای‌فای، دیتا یا هر دو را صفر کنید و مصرف دقیق بازه دلخواهتان را بسنجید.",
+            "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را به تفکیک وای‌فای و دیتا نمایش می‌دهد.",
+            "5- تب تست سرعت، پینگ و جیتر" to "تست فقط دانلود، فقط آپلود یا هر دو با حجم‌های 10، 50، 100 و 200 مگابایت، حالت تک‌کانکشنه یا چندکانکشنه (4 و 8) روی سرورهای ایران و خارج و همچنین پینگ و جیتر آی‌پی دلخواه (مثل 8.8.8.8).",
+            "6- تب رادار وای‌فای و آنتن موبایل" to "در بخش وای‌فای با روشن کردن بوق رادار صوتی، با نزدیک شدن به مودم صدای بوق بلندتر و تندتر می‌شود. در بخش آنتن موبایل نیز شاخص‌های RSRP، RSRQ، SINR، RSSI، CQI، ASU و مشخصات دکل مخابراتی (PCI، TAC، Cell ID و باند فرکانسی) نمایش داده می‌شود.",
+            "7- نوار سرعت شناور رنگی و ویجت" to "از بخش تنظیمات، اجازه نمایش روی برنامه‌ها را فعال کنید تا نوار سرعت رنگی با فونت درشت روی بالای صفحه نمایش داده شود و با انگشت آن را هر کجای بالای صفحه خواستید قرار دهید. از ویجت‌های گوشی نیز ویجت شیشه‌ای بیت‌رادار را به صفحه اصلی اضافه کنید.",
+            "8- امنیت و حریم خصوصی" to "بیت‌رادار صددرصد آفلاین و امن است و هیچ اطلاعاتی به هیچ سروری ارسال نمی‌کند."
         )
     } else {
         listOf(
-            "1. Core Tab (Android Kernel Stats)" to "Independently queries real Wi-Fi and Mobile Download/Upload usage directly from the Android OS kernel across Hourly, 24h, Weekly, and Monthly windows, plus an interactive 24-hour bar chart to spot background usage.",
-            "2. Smart VPN Deduplication (e.g. V2RayNG)" to "Unlike standard meters that double-count tunneled traffic when VPN is active, BitRadar isolates physical network interfaces to report accurate live speeds and real usage totals.",
-            "3. Counter Tab (Independent Resettable Counter)" to "Completely separate from Android Core stats. Reset Wi-Fi, Mobile, or All whenever you like (e.g., monthly billing cycle). Stored in a local database so counts survive phone reboots.",
-            "4. Apps Tab (Per-App Breakdown)" to "Lists Download and Upload traffic per installed app for Wi-Fi and Mobile. When a VPN is active, Android attributes tunneled traffic to the VPN app, clearly tagged with a VPN badge.",
-            "5. Speed Tab (Speed, Ping & Jitter Test)" to "Test Download Only, Upload Only, or Both with selectable 10/50/100/200 MB sizes and Single (1) or Multi-connection (4 or 8) modes across Iran and Global servers, plus Custom IP/DNS Ping & Jitter (e.g. 8.8.8.8).",
-            "6. Radar Tab (Wi-Fi Audio Sonar & Mobile Signal)" to "Walk around your home to inspect Wi-Fi dBm strength, quality %, band, channel, and live waveform. Enable Audio Sonar Beep to hear louder, faster beeps as signal strengthens. Switch to Mobile Signal for RSRP, RSRQ, SINR, ASU, and 4G/5G metrics.",
-            "7. Home Widget, Status Bar & Refresh Interval" to "Add the glass BitRadar widget to your home screen. Customize its Core period (Hourly/Daily/Weekly/Monthly), toggle the manual counter box, choose status bar speed mode/color, and pick reporting intervals from 1s to 5m.",
-            "8. Privacy & Security" to "All statistics remain strictly offline on your device. BitRadar contains zero trackers and never uploads your data."
+            "1. Core Tab & Dual-Color Chart" to "Queries real Wi-Fi & Mobile Download/Upload stats directly from the Android kernel across Hourly, 24h, Weekly, and Monthly windows. On the chart, Purple = Download and Green = Upload; tap or drag across bars to see exact values.",
+            "2. Smart VPN Deduplication (e.g. V2RayNG)" to "Automatically calibrates against the Android kernel to eliminate VPN double-counting and false speeds.",
+            "3. Counter Tab (Independent Resettable Counter)" to "Completely separate from Core stats. Reset Wi-Fi, Mobile, or All anytime; persists across reboots.",
+            "4. Apps Tab" to "Displays per-app Download and Upload usage separately for Wi-Fi and Mobile.",
+            "5. Speed, Ping & Jitter Tab" to "Supports Download Only, Upload Only, or Both with 10/50/100/200 MB sizes, 1/4/8 connections, Iran & Global servers, and custom IP/DNS ping.",
+            "6. Wi-Fi Audio Radar & Mobile Signal Tab" to "Walk around with Wi-Fi Audio Sonar Beep enabled (louder & faster near router). Mobile Signal shows RSRP, RSRQ, SINR, RSSI, CQI, ASU, and Tower PCI/TAC/Cell ID/Band.",
+            "7. Floating Colored Speed Bar & Widget" to "Grant overlay permission in Settings to show the draggable, colored, large-font speed bar on top of all apps, and add the glass widget to your home screen.",
+            "8. Privacy & Security" to "All statistics stay strictly offline on your device. Zero tracking."
         )
     }
 
