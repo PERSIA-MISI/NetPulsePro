@@ -1,0 +1,558 @@
+package com.bitradar.app
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bitradar.app.core.CoreTrafficEngine
+import com.bitradar.app.core.KeepAliveHelper
+import com.bitradar.app.core.PermissionHelper
+import com.bitradar.app.core.SignalRadarEngine
+import com.bitradar.app.core.SpeedTestEngine
+import com.bitradar.app.data.AppLanguage
+import com.bitradar.app.data.AppUsageItem
+import com.bitradar.app.data.CombinedTraffic
+import com.bitradar.app.data.DisplayConfigManager
+import com.bitradar.app.data.HourlyPoint
+import com.bitradar.app.data.ManualPeriod
+import com.bitradar.app.data.NetworkFilter
+import com.bitradar.app.data.PrefsManager
+import com.bitradar.app.data.SpeedTestConfig
+import com.bitradar.app.data.SpeedTestState
+import com.bitradar.app.data.TimeRange
+import com.bitradar.app.data.TrafficDatabase
+import com.bitradar.app.data.getAppStrings
+import com.bitradar.app.service.TrafficMonitorService
+import com.bitradar.app.ui.screens.AppsUsageScreen
+import com.bitradar.app.ui.screens.CoreMonitorScreen
+import com.bitradar.app.ui.screens.InitialSetupDialog
+import com.bitradar.app.ui.screens.ManualCounterScreen
+import com.bitradar.app.ui.screens.RadarScreen
+import com.bitradar.app.ui.screens.SettingsScreen
+import com.bitradar.app.ui.screens.SpeedTestScreen
+import com.bitradar.app.ui.screens.UserGuideDialog
+import com.bitradar.app.ui.theme.BitRadarTheme
+import com.bitradar.app.ui.theme.GlassBackground
+import com.bitradar.app.ui.theme.LocalGlassPalette
+import com.bitradar.app.widget.BitRadarWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var prefs: PrefsManager
+    private lateinit var displayConfig: DisplayConfigManager
+    private lateinit var db: TrafficDatabase
+    private lateinit var coreEngine: CoreTrafficEngine
+    private lateinit var speedEngine: SpeedTestEngine
+    private lateinit var radarEngine: SignalRadarEngine
+
+    private var resumeTick by mutableIntStateOf(0)
+
+    private val runtimePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        resumeTick++
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        prefs = PrefsManager(this)
+        displayConfig = DisplayConfigManager(this)
+        db = TrafficDatabase(this)
+        coreEngine = CoreTrafficEngine(this, db, prefs)
+        speedEngine = SpeedTestEngine()
+        radarEngine = SignalRadarEngine(this)
+
+        if (prefs.liveNotificationEnabled) {
+            TrafficMonitorService.start(this)
+        }
+
+        setContent {
+            BitRadarRootApp(
+                resumeTick = resumeTick,
+                prefs = prefs,
+                displayConfig = displayConfig,
+                db = db,
+                coreEngine = coreEngine,
+                speedEngine = speedEngine,
+                radarEngine = radarEngine,
+                onRequestRuntimePerms = { requestAllRuntimePermissions() },
+                onToggleService = { enabled ->
+                    if (enabled) TrafficMonitorService.start(this) else TrafficMonitorService.stop(this)
+                }
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick++
+        BitRadarWidgetProvider.requestUpdate(this)
+    }
+
+    private fun requestAllRuntimePermissions() {
+        val list = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.READ_PHONE_STATE
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        runtimePermLauncher.launch(list.toTypedArray())
+    }
+}
+
+@Composable
+private fun BitRadarRootApp(
+    resumeTick: Int,
+    prefs: PrefsManager,
+    displayConfig: DisplayConfigManager,
+    db: TrafficDatabase,
+    coreEngine: CoreTrafficEngine,
+    speedEngine: SpeedTestEngine,
+    radarEngine: SignalRadarEngine,
+    onRequestRuntimePerms: () -> Unit,
+    onToggleService: (Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var language by remember { mutableStateOf(prefs.language) }
+    var isDark by remember { mutableStateOf(prefs.isDarkMode) }
+    var themeStyle by remember { mutableStateOf(prefs.themeStyle) }
+    var volumeUnit by remember { mutableStateOf(prefs.volumeUnit) }
+    var speedUnit by remember { mutableStateOf(prefs.speedUnit) }
+    var vpnSmartFilter by remember { mutableStateOf(prefs.vpnSmartFilter) }
+    var liveNotif by remember { mutableStateOf(prefs.liveNotificationEnabled) }
+    var alarmConfig by remember { mutableStateOf(prefs.alarmConfig) }
+
+    var statusBarMode by remember { mutableStateOf(displayConfig.statusBarMode) }
+    var statusBarColor by remember { mutableStateOf(displayConfig.statusBarColor) }
+    var refreshInterval by remember { mutableStateOf(displayConfig.refreshInterval) }
+    var widgetCoreScope by remember { mutableStateOf(displayConfig.widgetCoreScope) }
+    var widgetShowManual by remember { mutableStateOf(displayConfig.widgetShowManual) }
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showGuide by remember { mutableStateOf(false) }
+
+    var hasUsagePerm by remember { mutableStateOf(PermissionHelper.hasUsageStatsPermission(context)) }
+    var hasLocationPerm by remember { mutableStateOf(PermissionHelper.hasLocationPermission(context)) }
+    var hasPhonePerm by remember { mutableStateOf(PermissionHelper.hasPhoneStatePermission(context)) }
+    var hasNotifPerm by remember { mutableStateOf(PermissionHelper.hasNotificationPermission(context)) }
+    var hasBatteryExemption by remember { mutableStateOf(PermissionHelper.isIgnoringBatteryOptimizations(context)) }
+    var hasKeepAlive by remember { mutableStateOf(KeepAliveHelper.isUnusedAppPauseDisabled(context)) }
+
+    var showSetupWizard by remember {
+        mutableStateOf(
+            !prefs.firstLaunchDone && (!hasUsagePerm || !hasBatteryExemption || !hasKeepAlive)
+        )
+    }
+
+    LaunchedEffect(resumeTick) {
+        hasUsagePerm = PermissionHelper.hasUsageStatsPermission(context)
+        hasLocationPerm = PermissionHelper.hasLocationPermission(context)
+        hasPhonePerm = PermissionHelper.hasPhoneStatePermission(context)
+        hasNotifPerm = PermissionHelper.hasNotificationPermission(context)
+        hasBatteryExemption = PermissionHelper.isIgnoringBatteryOptimizations(context)
+        hasKeepAlive = KeepAliveHelper.isUnusedAppPauseDisabled(context)
+    }
+
+    // وضعیت تب های آمار
+    val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
+    var coreRange by remember { mutableStateOf(TimeRange.DAILY) }
+    var coreFilter by remember { mutableStateOf(NetworkFilter.ALL) }
+    var coreTraffic by remember { mutableStateOf(CombinedTraffic()) }
+    var hourlyPoints by remember { mutableStateOf<List<HourlyPoint>>(emptyList()) }
+
+    var manualPeriod by remember { mutableStateOf(ManualPeriod.SINCE_RESET) }
+    var manualFilter by remember { mutableStateOf(NetworkFilter.ALL) }
+    var manualTraffic by remember { mutableStateOf(CombinedTraffic()) }
+    var wifiResetAt by remember { mutableStateOf(prefs.manualResetWifiAt) }
+    var mobileResetAt by remember { mutableStateOf(prefs.manualResetMobileAt) }
+
+    var appsRange by remember { mutableStateOf(TimeRange.DAILY) }
+    var appsFilter by remember { mutableStateOf(NetworkFilter.ALL) }
+    var appItems by remember { mutableStateOf<List<AppUsageItem>>(emptyList()) }
+
+    var speedConfig by remember { mutableStateOf(SpeedTestConfig()) }
+    var speedState by remember { mutableStateOf(SpeedTestState()) }
+    var speedJob by remember { mutableStateOf<Job?>(null) }
+
+    var manualRefreshCounter by remember { mutableIntStateOf(0) }
+
+    // بروزرسانی خودکار آمار هسته و شمارنده دستی طبق بازه تنظیم شده کاربر
+    LaunchedEffect(coreRange, manualPeriod, refreshInterval, resumeTick, manualRefreshCounter) {
+        while (isActive) {
+            withContext(Dispatchers.IO) {
+                coreTraffic = coreEngine.queryCoreUsage(coreRange)
+                hourlyPoints = coreEngine.queryCore24HourChart()
+                manualTraffic = coreEngine.queryManualUsage(manualPeriod)
+            }
+            val sleepMs = (refreshInterval.seconds.coerceAtLeast(3)) * 1000L
+            delay(sleepMs)
+        }
+    }
+
+    // بارگذاری لیست مصرف برنامه ها هنگام ورود به تب برنامه ها یا تغییر بازه
+    LaunchedEffect(selectedTab, appsRange, resumeTick, manualRefreshCounter) {
+        if (selectedTab == 2) {
+            appItems = withContext(Dispatchers.IO) {
+                coreEngine.queryPerAppUsage(appsRange)
+            }
+        }
+    }
+
+    val strings = remember(language) { getAppStrings(language) }
+
+    BitRadarTheme(
+        themeStyle = themeStyle,
+        isDark = isDark,
+        isRtl = language == AppLanguage.FA
+    ) {
+        GlassBackground {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f)) {
+                    when (selectedTab) {
+                        0 -> CoreMonitorScreen(
+                            strings = strings,
+                            lang = language,
+                            volumeUnit = volumeUnit,
+                            speedUnit = speedUnit,
+                            liveSnapshot = liveSnapshot,
+                            selectedRange = coreRange,
+                            onRangeChange = { coreRange = it },
+                            selectedFilter = coreFilter,
+                            onFilterChange = { coreFilter = it },
+                            coreTraffic = coreTraffic,
+                            hourlyPoints = hourlyPoints,
+                            hasUsagePermission = hasUsagePerm,
+                            onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
+                            onRefresh = { manualRefreshCounter++ },
+                            onOpenGuide = { showGuide = true }
+                        )
+
+                        1 -> ManualCounterScreen(
+                            strings = strings,
+                            lang = language,
+                            volumeUnit = volumeUnit,
+                            selectedPeriod = manualPeriod,
+                            onPeriodChange = { manualPeriod = it },
+                            selectedFilter = manualFilter,
+                            onFilterChange = { manualFilter = it },
+                            manualTraffic = manualTraffic,
+                            wifiResetAt = wifiResetAt,
+                            mobileResetAt = mobileResetAt,
+                            onReset = { filter ->
+                                val now = System.currentTimeMillis()
+                                db.resetManual(filter)
+                                when (filter) {
+                                    NetworkFilter.ALL -> {
+                                        prefs.manualResetWifiAt = now
+                                        prefs.manualResetMobileAt = now
+                                        wifiResetAt = now
+                                        mobileResetAt = now
+                                    }
+                                    NetworkFilter.WIFI -> {
+                                        prefs.manualResetWifiAt = now
+                                        wifiResetAt = now
+                                    }
+                                    NetworkFilter.MOBILE -> {
+                                        prefs.manualResetMobileAt = now
+                                        mobileResetAt = now
+                                    }
+                                }
+                                manualRefreshCounter++
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            onRefresh = { manualRefreshCounter++ }
+                        )
+
+                        2 -> AppsUsageScreen(
+                            strings = strings,
+                            lang = language,
+                            volumeUnit = volumeUnit,
+                            apps = appItems,
+                            selectedRange = appsRange,
+                            onRangeChange = { appsRange = it },
+                            selectedFilter = appsFilter,
+                            onFilterChange = { appsFilter = it },
+                            hasUsagePermission = hasUsagePerm,
+                            onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
+                            onRefresh = { manualRefreshCounter++ }
+                        )
+
+                        3 -> SpeedTestScreen(
+                            strings = strings,
+                            lang = language,
+                            speedUnit = speedUnit,
+                            servers = speedEngine.servers,
+                            config = speedConfig,
+                            onConfigChange = { speedConfig = it },
+                            state = speedState,
+                            isVpnCurrentlyActive = coreEngine.isVpnActive(),
+                            onStartSpeedTest = {
+                                speedJob?.cancel()
+                                speedJob = scope.launch {
+                                    speedEngine.runSpeedTest(
+                                        config = speedConfig,
+                                        isVpnActive = coreEngine.isVpnActive(),
+                                        isFa = language == AppLanguage.FA
+                                    ) { updated -> speedState = updated }
+                                }
+                            },
+                            onStopTest = {
+                                speedEngine.cancel()
+                                speedJob?.cancel()
+                                speedState = speedState.copy(isRunning = false)
+                            },
+                            onRunCustomPing = { host ->
+                                speedJob?.cancel()
+                                speedJob = scope.launch {
+                                    speedEngine.runCustomPing(
+                                        hostInput = host,
+                                        isVpnActive = coreEngine.isVpnActive(),
+                                        isFa = language == AppLanguage.FA
+                                    ) { updated -> speedState = updated }
+                                }
+                            }
+                        )
+
+                        4 -> RadarScreen(
+                            strings = strings,
+                            lang = language,
+                            radarEngine = radarEngine,
+                            hasLocationPermission = hasLocationPerm,
+                            hasPhonePermission = hasPhonePerm,
+                            onRequestPermissions = onRequestRuntimePerms
+                        )
+
+                        5 -> SettingsScreen(
+                            strings = strings,
+                            lang = language,
+                            onLanguageChange = {
+                                language = it
+                                prefs.language = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            isDark = isDark,
+                            onDarkChange = {
+                                isDark = it
+                                prefs.isDarkMode = it
+                            },
+                            themeStyle = themeStyle,
+                            onThemeStyleChange = {
+                                themeStyle = it
+                                prefs.themeStyle = it
+                            },
+                            volumeUnit = volumeUnit,
+                            onVolumeUnitChange = {
+                                volumeUnit = it
+                                prefs.volumeUnit = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            speedUnit = speedUnit,
+                            onSpeedUnitChange = {
+                                speedUnit = it
+                                prefs.speedUnit = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            statusBarMode = statusBarMode,
+                            onStatusBarModeChange = {
+                                statusBarMode = it
+                                displayConfig.statusBarMode = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            statusBarColor = statusBarColor,
+                            onStatusBarColorChange = {
+                                statusBarColor = it
+                                displayConfig.statusBarColor = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            refreshInterval = refreshInterval,
+                            onRefreshIntervalChange = {
+                                refreshInterval = it
+                                displayConfig.refreshInterval = it
+                            },
+                            widgetCoreScope = widgetCoreScope,
+                            onWidgetCoreScopeChange = {
+                                widgetCoreScope = it
+                                displayConfig.widgetCoreScope = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            widgetShowManual = widgetShowManual,
+                            onWidgetShowManualChange = {
+                                widgetShowManual = it
+                                displayConfig.widgetShowManual = it
+                                BitRadarWidgetProvider.requestUpdate(context)
+                            },
+                            vpnSmartFilter = vpnSmartFilter,
+                            onVpnSmartFilterChange = {
+                                vpnSmartFilter = it
+                                prefs.vpnSmartFilter = it
+                            },
+                            liveNotification = liveNotif,
+                            onLiveNotificationChange = {
+                                liveNotif = it
+                                prefs.liveNotificationEnabled = it
+                                onToggleService(it)
+                            },
+                            alarmConfig = alarmConfig,
+                            onAlarmConfigChange = {
+                                alarmConfig = it
+                                prefs.alarmConfig = it
+                            },
+                            hasUsagePerm = hasUsagePerm,
+                            hasLocationPerm = hasLocationPerm,
+                            hasPhonePerm = hasPhonePerm,
+                            hasNotifPerm = hasNotifPerm,
+                            hasBatteryExemption = hasBatteryExemption,
+                            hasKeepAlive = hasKeepAlive,
+                            onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
+                            onRequestRuntimePerms = onRequestRuntimePerms,
+                            onOpenNotif = { PermissionHelper.openNotificationSettings(context) },
+                            onOpenBattery = { PermissionHelper.openBatteryOptimizationSettings(context) },
+                            onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
+                            onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
+                            onOpenSetupWizard = { showSetupWizard = true },
+                            onOpenGuide = { showGuide = true }
+                        )
+                    }
+                }
+
+                // نوار ناوبری شیشه ای پایین صفحه
+                GlassBottomNavBar(
+                    tabs = listOf(
+                        Pair("⚡", strings.tabCore),
+                        Pair("↺", strings.tabManual),
+                        Pair("▤", strings.tabApps),
+                        Pair("◎", strings.tabSpeed),
+                        Pair("◉", strings.tabRadar),
+                        Pair("⚙", strings.tabSettings)
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it }
+                )
+            }
+
+            if (showSetupWizard) {
+                InitialSetupDialog(
+                    lang = language,
+                    hasUsagePerm = hasUsagePerm,
+                    hasBatteryExemption = hasBatteryExemption,
+                    hasKeepAlive = hasKeepAlive,
+                    onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
+                    onOpenBattery = { PermissionHelper.openBatteryOptimizationSettings(context) },
+                    onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
+                    onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
+                    onDismiss = {
+                        prefs.firstLaunchDone = true
+                        showSetupWizard = false
+                    }
+                )
+            }
+
+            if (showGuide) {
+                UserGuideDialog(
+                    lang = language,
+                    onDismiss = { showGuide = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassBottomNavBar(
+    tabs: List<Pair<String, String>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val p = LocalGlassPalette.current
+    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.94f))
+                )
+            )
+            .border(1.dp, p.glassBorder.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEachIndexed { index, (symbol, label) ->
+            val selected = index == selectedIndex
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (selected) p.primary.copy(alpha = if (p.isDark) 0.28f else 0.18f) else Color.Transparent
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = symbol,
+                    color = if (selected) p.primary else p.textSecondary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = label,
+                    color = if (selected) {
+                        if (p.isDark) Color.White else p.primary
+                    } else {
+                        p.textSecondary
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
