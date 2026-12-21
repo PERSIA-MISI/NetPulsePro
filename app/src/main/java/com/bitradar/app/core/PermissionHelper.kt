@@ -1,6 +1,7 @@
 package com.bitradar.app.core
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
@@ -64,10 +65,25 @@ object PermissionHelper {
         }
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    fun isIgnoringBatteryOptimizations(
+        context: Context,
+        visitedBatterySettings: Boolean = false
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
+        if (pm.isIgnoringBatteryOptimizations(context.packageName)) return true
+
+        // در گوشی های شیائومی/پوکو/ردمی حالت «بدون محدودیت» در صفحه MIUI همیشه مقدار AOSP را تغییر نمی دهد
+        if (visitedBatterySettings) {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val bgRestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                am?.isBackgroundRestricted == true
+            } else {
+                false
+            }
+            if (!bgRestricted) return true
+        }
+        return false
     }
 
     fun openUsageAccessSettings(context: Context) {
