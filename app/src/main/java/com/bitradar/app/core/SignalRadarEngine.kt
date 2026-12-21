@@ -7,11 +7,15 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.CellInfoWcdma
+import android.telephony.CellSignalStrengthGsm
+import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
+import android.telephony.CellSignalStrengthWcdma
 import android.telephony.TelephonyManager
 import com.bitradar.app.data.CellularSignalState
 import com.bitradar.app.data.WifiSignalState
@@ -20,6 +24,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class SignalRadarEngine(private val context: Context) {
+
+    @Volatile
+    private var cachedLiveCells: List<CellInfo> = emptyList()
+
+    @Volatile
+    private var lastCellRefreshReqMs: Long = 0L
 
     @Suppress("DEPRECATION")
     fun readWifiSignal(previousHistory: List<Int>): WifiSignalState {
@@ -30,7 +40,7 @@ class SignalRadarEngine(private val context: Context) {
 
         val info = runCatching { wm.connectionInfo }.getOrNull() ?: return WifiSignalState()
         val rssi = info.rssi
-        if (rssi <= -127 || info.networkId == -1 && info.linkSpeed <= 0) {
+        if (rssi <= -127 || (info.networkId == -1 && info.linkSpeed <= 0)) {
             return WifiSignalState(isConnected = false, history = previousHistory)
         }
 
@@ -65,61 +75,177 @@ class SignalRadarEngine(private val context: Context) {
         val operator = runCatching { tm.networkOperatorName }.getOrDefault("").ifBlank { "SIM" }
         val genLabel = resolveNetworkGen(tm)
 
+        // درخواست تازه سازی زنده اطلاعات سلول شبکه روی اندروید 10 به بالا
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.hasLocationPermission(context)) {
+            val now = System.currentTimeMillis()
+            if (now - lastCellRefreshReqMs >= 1500L) {
+                lastCellRefreshReqMs = now
+                runCatching {
+                    tm.requestCellInfoUpdate(
+                        context.mainExecutor,
+                        object : TelephonyManager.CellInfoCallback() {
+                            override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
+                                if (cellInfo.isNotEmpty()) {
+                                    cachedLiveCells = cellInfo.toList()
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         var rsrp = -120
         var rsrq: Int? = null
         var sinr: Int? = null
+        var rssi: Int? = null
+        var cqi: Int? = null
         var asu = 0
+        var pci: Int? = null
+        var tac: Int? = null
+        var cellId: Long? = null
+        var earfcn: Int? = null
+        var bandName = ""
+        var bars = 0
+        var isLteOrNr = false
         var found = false
 
-        if (PermissionHelper.hasLocationPermission(context)) {
+        // ۱- استخراج مستقیم از SignalStrength هسته (حتی اگر GPS خاموش باشد مقادیر RSRP/RSRQ/SINR/RSSI را می دهد)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                val cells = tm.allCellInfo ?: emptyList()
-                val registered = cells.firstOrNull { it.isRegistered } ?: cells.firstOrNull()
-                if (registered != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && registered is CellInfoNr) {
-                        val ss = registered.cellSignalStrength as? CellSignalStrengthNr
-                        if (ss != null) {
-                            rsrp = ss.ssRsrp.takeIf { it in -140..-44 } ?: ss.dbm
-                            rsrq = ss.ssRsrq.takeIf { it in -34..3 }
-                            sinr = ss.ssSinr.takeIf { it in -23..40 }
-                            asu = ss.asuLevel.coerceAtLeast(0)
-                            found = true
-                        }
-                    } else if (registered is CellInfoLte) {
-                        val ss = registered.cellSignalStrength
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            rsrp = ss.rsrp.takeIf { it in -140..-44 } ?: ss.dbm
-                            rsrq = ss.rsrq.takeIf { it in -34..3 }
-                            sinr = ss.rssnr.takeIf { it in -20..30 }
-                        } else {
-                            rsrp = ss.dbm
-                        }
-                        asu = ss.asuLevel.coerceAtLeast(0)
+                val strength = tm.signalStrength
+                val list = strength?.cellSignalStrengths ?: emptyList()
+                val preferred = list.firstOrNull { it is CellSignalStrengthNr }
+                    ?: list.firstOrNull { it is CellSignalStrengthLte }
+                    ?: list.firstOrNull()
+
+                when (preferred) {
+                    is CellSignalStrengthNr -> {
+                        isLteOrNr = true
+                        rsrp = preferred.ssRsrp.takeIf { it in -140..-44 }
+                            ?: preferred.csiRsrp.takeIf { it in -140..-44 }
+                            ?: preferred.dbm.takeIf { it in -140..-44 }
+                            ?: rsrp
+                        rsrq = preferred.ssRsrq.takeIf { it in -34..3 }
+                            ?: preferred.csiRsrq.takeIf { it in -34..3 }
+                        sinr = preferred.ssSinr.takeIf { it in -23..40 }
+                            ?: preferred.csiSinr.takeIf { it in -23..40 }
+                        asu = preferred.asuLevel.takeIf { it in 0..97 } ?: 0
+                        bars = preferred.level.coerceIn(0, 4)
                         found = true
-                    } else if (registered is CellInfoWcdma) {
-                        val ss = registered.cellSignalStrength
-                        rsrp = ss.dbm
-                        asu = ss.asuLevel.coerceAtLeast(0)
+                    }
+                    is CellSignalStrengthLte -> {
+                        isLteOrNr = true
+                        rsrp = preferred.rsrp.takeIf { it in -140..-44 }
+                            ?: preferred.dbm.takeIf { it in -140..-44 }
+                            ?: rsrp
+                        rsrq = preferred.rsrq.takeIf { it in -34..3 }
+                        sinr = preferred.rssnr.takeIf { it in -20..30 }
+                        rssi = preferred.rssi.takeIf { it in -113..-51 }
+                        cqi = preferred.cqi.takeIf { it in 0..15 }
+                        asu = preferred.asuLevel.takeIf { it in 0..97 } ?: 0
+                        bars = preferred.level.coerceIn(0, 4)
                         found = true
-                    } else if (registered is CellInfoGsm) {
-                        val ss = registered.cellSignalStrength
-                        rsrp = ss.dbm
-                        asu = ss.asuLevel.coerceAtLeast(0)
+                    }
+                    is CellSignalStrengthWcdma -> {
+                        rsrp = preferred.dbm.takeIf { it in -130..-44 } ?: rsrp
+                        asu = preferred.asuLevel.takeIf { it in 0..97 } ?: 0
+                        bars = preferred.level.coerceIn(0, 4)
+                        found = true
+                    }
+                    is CellSignalStrengthGsm -> {
+                        rsrp = preferred.dbm.takeIf { it in -130..-44 } ?: rsrp
+                        asu = preferred.asuLevel.takeIf { it in 0..97 } ?: 0
+                        bars = preferred.level.coerceIn(0, 4)
                         found = true
                     }
                 }
             }
         }
 
-        if (!found && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        // ۲- تکمیل جزئیات دکل (PCI، TAC، شناسه دکل، باند فرکانسی) از لیست سلول های زنده
+        if (PermissionHelper.hasLocationPermission(context)) {
             runCatching {
-                val strength = tm.signalStrength
-                val list = strength?.cellSignalStrengths
-                val first = list?.firstOrNull()
-                if (first != null) {
-                    rsrp = first.dbm
-                    asu = first.asuLevel.coerceAtLeast(0)
-                    found = true
+                val cells = cachedLiveCells.ifEmpty { tm.allCellInfo ?: emptyList() }
+                val registered = cells.firstOrNull { it.isRegistered } ?: cells.firstOrNull()
+                if (registered != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && registered is CellInfoNr) {
+                        isLteOrNr = true
+                        val ss = registered.cellSignalStrength as? CellSignalStrengthNr
+                        if (ss != null) {
+                            if (!found) {
+                                rsrp = ss.ssRsrp.takeIf { it in -140..-44 } ?: ss.dbm
+                                asu = ss.asuLevel.takeIf { it in 0..97 } ?: asu
+                                bars = ss.level.coerceIn(0, 4)
+                                found = true
+                            }
+                            if (rsrq == null) rsrq = ss.ssRsrq.takeIf { it in -34..3 }
+                            if (sinr == null) sinr = ss.ssSinr.takeIf { it in -23..40 }
+                        }
+                        val id = registered.cellIdentity as? android.telephony.CellIdentityNr
+                        if (id != null) {
+                            pci = id.pci.takeIf { it in 0..1007 }
+                            tac = id.tac.takeIf { it in 0..16777215 }
+                            cellId = id.nci.takeIf { it > 0L && it != Long.MAX_VALUE }
+                            earfcn = id.nrarfcn.takeIf { it > 0 && it != Int.MAX_VALUE }
+                            bandName = "5G NR"
+                        }
+                    } else if (registered is CellInfoLte) {
+                        isLteOrNr = true
+                        val ss = registered.cellSignalStrength
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            if (!found) {
+                                rsrp = ss.rsrp.takeIf { it in -140..-44 } ?: ss.dbm
+                                asu = ss.asuLevel.takeIf { it in 0..97 } ?: asu
+                                bars = ss.level.coerceIn(0, 4)
+                                found = true
+                            }
+                            if (rsrq == null) rsrq = ss.rsrq.takeIf { it in -34..3 }
+                            if (sinr == null) sinr = ss.rssnr.takeIf { it in -20..30 }
+                            if (cqi == null) cqi = ss.cqi.takeIf { it in 0..15 }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && rssi == null) {
+                                rssi = ss.rssi.takeIf { it in -113..-51 }
+                            }
+                        } else if (!found) {
+                            rsrp = ss.dbm
+                            asu = ss.asuLevel.takeIf { it in 0..97 } ?: asu
+                            bars = ss.level.coerceIn(0, 4)
+                            found = true
+                        }
+                        val id = registered.cellIdentity
+                        pci = id.pci.takeIf { it in 0..503 }
+                        tac = id.tac.takeIf { it in 0..65535 }
+                        cellId = id.ci.takeIf { it > 0 && it != Int.MAX_VALUE }?.toLong()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            earfcn = id.earfcn.takeIf { it > 0 && it != Int.MAX_VALUE }
+                            if (earfcn != null) bandName = earfcnToLteBand(earfcn!!)
+                        }
+                    } else if (registered is CellInfoWcdma) {
+                        val ss = registered.cellSignalStrength
+                        if (!found) {
+                            rsrp = ss.dbm
+                            asu = ss.asuLevel.takeIf { it in 0..97 } ?: asu
+                            bars = ss.level.coerceIn(0, 4)
+                            found = true
+                        }
+                        val id = registered.cellIdentity
+                        pci = id.psc.takeIf { it in 0..511 }
+                        tac = id.lac.takeIf { it in 0..65535 }
+                        cellId = id.cid.takeIf { it > 0 && it != Int.MAX_VALUE }?.toLong()
+                        bandName = "3G UMTS"
+                    } else if (registered is CellInfoGsm) {
+                        val ss = registered.cellSignalStrength
+                        if (!found) {
+                            rsrp = ss.dbm
+                            asu = ss.asuLevel.takeIf { it in 0..97 } ?: asu
+                            bars = ss.level.coerceIn(0, 4)
+                            found = true
+                        }
+                        val id = registered.cellIdentity
+                        tac = id.lac.takeIf { it in 0..65535 }
+                        cellId = id.cid.takeIf { it > 0 && it != Int.MAX_VALUE }?.toLong()
+                        bandName = "2G GSM"
+                    }
                 }
             }
         }
@@ -133,8 +259,11 @@ class SignalRadarEngine(private val context: Context) {
             )
         }
 
-        val clampedDbm = rsrp.coerceIn(-130, -50)
-        val quality = ((clampedDbm + 130) * 100 / 70).coerceIn(0, 100)
+        val quality = if (isLteOrNr) {
+            ((rsrp.coerceIn(-120, -75) + 120) * 100 / 45).coerceIn(0, 100)
+        } else {
+            ((rsrp.coerceIn(-113, -51) + 113) * 100 / 62).coerceIn(0, 100)
+        }
         val updatedHistory = (previousHistory + quality).takeLast(30)
 
         return CellularSignalState(
@@ -146,14 +275,31 @@ class SignalRadarEngine(private val context: Context) {
             sinrDb = sinr,
             asuLevel = asu,
             qualityPercent = quality,
-            history = updatedHistory
+            history = updatedHistory,
+            rssiDbm = rssi,
+            cqi = cqi,
+            pci = pci,
+            tac = tac,
+            cellId = cellId,
+            earfcn = earfcn,
+            bandName = bandName,
+            signalBars = bars
         )
     }
 
-    /**
-     * پخش بوق رادار صوتی؛ هرچه درصد کیفیت وای فای بالاتر باشد،
-     * فرکانس صدا زیرتر، بلندی صدا بیشتر و فاصله بین بوق ها کوتاه تر می شود.
-     */
+    private fun earfcnToLteBand(earfcn: Int): String = when (earfcn) {
+        in 0..599 -> "B1 (2100 MHz)"
+        in 1200..1949 -> "B3 (1800 MHz)"
+        in 2750..3449 -> "B7 (2600 MHz)"
+        in 3450..3799 -> "B8 (900 MHz)"
+        in 6150..6449 -> "B20 (800 MHz)"
+        in 9210..9659 -> "B28 (700 MHz)"
+        in 37750..38249 -> "B38 (2600 TDD)"
+        in 38650..39649 -> "B40 (2300 TDD)"
+        in 41590..43589 -> "B42 (3500 TDD)"
+        else -> "CH $earfcn"
+    }
+
     fun playRadarBeep(qualityPercent: Int) {
         val q = qualityPercent.coerceIn(0, 100)
         if (q <= 0) return
