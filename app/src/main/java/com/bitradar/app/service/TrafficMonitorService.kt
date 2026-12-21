@@ -42,7 +42,6 @@ import com.bitradar.app.data.DisplayConfigManager
 import com.bitradar.app.data.DisplayUnit
 import com.bitradar.app.data.LiveSpeedSnapshot
 import com.bitradar.app.data.ManualPeriod
-import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.PrefsManager
 import com.bitradar.app.data.StatusBarSpeedMode
 import com.bitradar.app.data.TimeRange
@@ -143,11 +142,6 @@ class TrafficMonitorService : Service() {
             var cachedToday = engine.queryCoreUsage(TimeRange.DAILY)
             var lastHeavyQuerySec = 0
 
-            var wifiVpnDivisor = 2.0
-            var calibSec = 0
-            var calibRawWifiSum = 0L
-            var calibKernelStart = engine.queryKernelTodayWifiTotal()
-
             while (isActive) {
                 delay(1000L)
                 val currSample = engine.readPhysicalCounterSample()
@@ -160,34 +154,11 @@ class TrafficMonitorService : Service() {
                     continue
                 }
 
-                if (vpnActive && prefs.vpnSmartFilter && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
-                    calibRawWifiSum += engine.computeRawWifiDelta(prevSample, currSample)
-                    calibSec++
-                    if (calibSec >= 30) {
-                        val kernelEnd = engine.queryKernelTodayWifiTotal()
-                        if (calibKernelStart != null && kernelEnd != null && kernelEnd > calibKernelStart) {
-                            val kernelDelta = kernelEnd - calibKernelStart
-                            if (kernelDelta >= 256L * 1024L && calibRawWifiSum > 0L) {
-                                val ratio = calibRawWifiSum.toDouble() / kernelDelta.toDouble()
-                                wifiVpnDivisor = if (ratio > 1.55) 2.0 else 1.0
-                            }
-                        }
-                        calibSec = 0
-                        calibRawWifiSum = 0L
-                        calibKernelStart = kernelEnd
-                    }
-                } else {
-                    calibSec = 0
-                    calibRawWifiSum = 0L
-                    calibKernelStart = engine.queryKernelTodayWifiTotal()
-                }
-
                 val cleanDeltas = engine.computeCleanDeltas(
                     prev = prevSample,
                     curr = currSample,
                     vpnActive = vpnActive,
-                    smartFilter = prefs.vpnSmartFilter,
-                    wifiVpnDivisor = wifiVpnDivisor
+                    smartFilter = prefs.vpnSmartFilter
                 )
                 prevSample = currSample
 
@@ -273,9 +244,6 @@ class TrafficMonitorService : Service() {
         }
     }
 
-    /**
-     * نوار سرعت شناور رنگی و شیشه ای روی بالای صفحه با فونت درشت و قابلیت جابه جایی با انگشت
-     */
     private fun syncFloatingOverlay(rxBps: Long, txBps: Long) {
         val shouldShow = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
         mainHandler.post {
@@ -300,9 +268,9 @@ class TrafficMonitorService : Service() {
 
             if (overlayView == null) {
                 val tv = TextView(this).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setPadding(22, 7, 22, 7)
+                    setPadding(16, 4, 16, 4)
                     setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
                 }
 
@@ -327,7 +295,6 @@ class TrafficMonitorService : Service() {
                     y = savedPos.second
                 }
 
-                // قابلیت جابه جایی نوار سرعت با کشیدن انگشت
                 var initialX = 0
                 var initialY = 0
                 var initialTouchX = 0f
@@ -371,8 +338,8 @@ class TrafficMonitorService : Service() {
                 tv.setTextColor(colorArgb)
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 36f
-                    setColor(0xBD081126.toInt())
+                    cornerRadius = 32f
+                    setColor(0x99060D20.toInt())
                     setStroke(2, (colorArgb and 0x00FFFFFF) or 0xAA000000.toInt())
                 }
                 tv.background = bg
@@ -675,7 +642,7 @@ class TrafficMonitorService : Service() {
 
         private fun readOverlayPos(context: Context): Pair<Int, Int> {
             val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
-            return Pair(sp.getInt("overlay_x", 0), sp.getInt("overlay_y", 72))
+            return Pair(sp.getInt("overlay_x", 0), sp.getInt("overlay_y", 8))
         }
 
         private fun saveOverlayPos(context: Context, x: Int, y: Int) {
