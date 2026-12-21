@@ -37,6 +37,13 @@ data class PhysicalCounterSample(
     val totalTx: Long
 )
 
+private data class TimeSlotBucket(
+    val startMs: Long,
+    val endMs: Long,
+    val rxBytes: Long,
+    val txBytes: Long
+)
+
 class CoreTrafficEngine(
     private val context: Context,
     private val db: TrafficDatabase,
@@ -147,24 +154,11 @@ class CoreTrafficEngine(
         )
     }
 
-    fun computeRawWifiDelta(prev: PhysicalCounterSample, curr: PhysicalCounterSample): Long {
-        if (!prev.valid || !curr.valid || prev.fromProcNetDev || curr.fromProcNetDev) return 0L
-        val maxSpike = 250L * 1024L * 1024L
-        val dTotalRx = safeDelta(prev.totalRx, curr.totalRx, maxSpike)
-        val dTotalTx = safeDelta(prev.totalTx, curr.totalTx, maxSpike)
-        val dMobRx = safeDelta(prev.mobileRx, curr.mobileRx, maxSpike)
-        val dMobTx = safeDelta(prev.mobileTx, curr.mobileTx, maxSpike)
-        val rawRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
-        val rawTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
-        return rawRx + rawTx
-    }
-
     fun computeCleanDeltas(
         prev: PhysicalCounterSample,
         curr: PhysicalCounterSample,
         vpnActive: Boolean,
-        smartFilter: Boolean,
-        wifiVpnDivisor: Double = 2.0
+        smartFilter: Boolean
     ): CombinedTraffic {
         if (!prev.valid || !curr.valid || prev.fromProcNetDev != curr.fromProcNetDev) {
             return CombinedTraffic()
@@ -172,6 +166,7 @@ class CoreTrafficEngine(
 
         val maxSpike = 250L * 1024L * 1024L
 
+        // در صورت خواندن مستقیم از کارت شبکه فیزیکی هسته، ترافیک تونل مجازی از ابتدا حذف شده است
         if (curr.fromProcNetDev) {
             return CombinedTraffic(
                 wifi = TrafficBytes(
@@ -192,6 +187,7 @@ class CoreTrafficEngine(
         val activeNet = getActivePhysicalNetwork()
 
         if (activeNet == NetworkFilter.MOBILE) {
+            // شمارنده فیزیکی موبایل در اندروید شامل تونل مجازی نیست، پس دقیقاً 1 برابر ثبت می شود
             return CombinedTraffic(
                 wifi = TrafficBytes(0L, 0L),
                 mobile = TrafficBytes(dMobRx, dMobTx)
@@ -201,9 +197,10 @@ class CoreTrafficEngine(
         var dWifiRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
         var dWifiTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
 
-        if (vpnActive && smartFilter && wifiVpnDivisor > 1.0) {
-            dWifiRx = (dWifiRx.toDouble() / wifiVpnDivisor).toLong()
-            dWifiTx = (dWifiTx.toDouble() / wifiVpnDivisor).toLong()
+        // در حالت وای فای + فیلترشکن، TrafficStats ترافیک wlan0 و tun0 را با هم جمع می زند (دوبرابر)
+        if (vpnActive && smartFilter) {
+            dWifiRx /= 2L
+            dWifiTx /= 2L
         }
 
         return CombinedTraffic(
@@ -272,27 +269,26 @@ class CoreTrafficEngine(
                 return null
             }
 
+            // انتخاب تک رابط اصلی وای فای و تک رابط اصلی دیتای موبایل برای جلوگیری از جمع تکراری
             val mainWifi = wifiIfaces["wlan0"]
                 ?: wifiIfaces.values.maxByOrNull { it.first + it.second }
                 ?: Pair(0L, 0L)
 
             val mobilePool = if (mobileDataIfaces.isNotEmpty()) mobileDataIfaces else mobileOtherIfaces
-            var mobileRx = 0L
-            var mobileTx = 0L
-            for ((r, t) in mobilePool.values) {
-                mobileRx += r
-                mobileTx += t
-            }
+            val mainMobile = mobilePool["rmnet_data0"]
+                ?: mobilePool["ccmni0"]
+                ?: mobilePool.values.maxByOrNull { it.first + it.second }
+                ?: Pair(0L, 0L)
 
             PhysicalCounterSample(
                 valid = true,
                 fromProcNetDev = true,
                 wifiRx = mainWifi.first,
                 wifiTx = mainWifi.second,
-                mobileRx = mobileRx,
-                mobileTx = mobileTx,
-                totalRx = mainWifi.first + mobileRx,
-                totalTx = mainWifi.second + mobileTx
+                mobileRx = mainMobile.first,
+                mobileTx = mainMobile.second,
+                totalRx = mainWifi.first + mainMobile.first,
+                totalTx = mainWifi.second + mainMobile.second
             )
         }.getOrNull()
     }
@@ -319,38 +315,71 @@ class CoreTrafficEngine(
 
     fun queryCoreUsage(range: TimeRange): CombinedTraffic {
         val (start, end) = getTimeWindow(range)
-        if (range != TimeRange.HOURLY &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            PermissionHelper.hasUsageStatsPermission(context)
-        ) {
-            return queryOsDeviceStats(start, end)
+        if (range == TimeRange.HOURLY) {
+            val local = db.queryRange("core_hourly", start, end)
+            if (local.grandTotal > 0L) return local
         }
-        val local = db.queryRange("core_hourly", start, end)
-        if (local.grandTotal > 0L) return local
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
-            return queryOsDeviceStats(start, end)
+            val exactOs = queryExactOsTraffic(start, end)
+            if (exactOs.grandTotal > 0L) return exactOs
         }
-        return local
-    }
-
-    fun queryKernelTodayWifiTotal(): Long? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
-            return null
-        }
-        val now = System.currentTimeMillis()
-        val stats = queryOsDeviceStats(now - 24L * 3600L * 1000L, now)
-        return stats.wifi.totalBytes
+        return db.queryRange("core_hourly", start, end)
     }
 
     fun queryCoreChartPoints(range: TimeRange): List<HourlyPoint> {
         return when (range) {
-            TimeRange.HOURLY, TimeRange.DAILY -> queryCore24HourChart()
-            TimeRange.WEEKLY -> queryDailyChart(days = 7, includeMonth = true)
-            TimeRange.MONTHLY -> queryDailyChart(days = 30, includeMonth = false)
+            TimeRange.HOURLY, TimeRange.DAILY -> queryAccurate24HourChart()
+            TimeRange.WEEKLY -> queryAccurateDailyChart(days = 7, includeMonth = true)
+            TimeRange.MONTHLY -> queryAccurateDailyChart(days = 30, includeMonth = false)
         }
     }
 
-    private fun queryDailyChart(days: Int, includeMonth: Boolean): List<HourlyPoint> {
+    private fun queryAccurate24HourChart(): List<HourlyPoint> {
+        val now = System.currentTimeMillis()
+        val currentHour = TrafficDatabase.alignToHour(now)
+        val startHour = currentHour - 23L * 3600L * 1000L
+        val localPoints = db.queryLast24HoursLocal(now)
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
+            return localPoints
+        }
+
+        val wifiSlots = fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_WIFI, startHour, now)
+        val mobileSlots = fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_MOBILE, startHour, now)
+        val cal = Calendar.getInstance()
+        val result = ArrayList<HourlyPoint>(24)
+
+        for (i in 0 until 24) {
+            val hStart = startHour + i * 3600L * 1000L
+            val hEnd = if (i == 23) now else hStart + 3600L * 1000L
+            cal.timeInMillis = hStart
+            val label = String.format(Locale.US, "%02d", cal.get(Calendar.HOUR_OF_DAY))
+
+            val w = sumClippedSlots(wifiSlots, hStart, hEnd)
+            val m = sumClippedSlots(mobileSlots, hStart, hEnd)
+            val loc = localPoints.getOrNull(i)
+
+            // اگر دیتابیس محلی برای این ساعت داده دقیق ثبت کرده و OS هنوز بلوک را ثبت نکرده باشد، از محلی استفاده می شود
+            val finalWRx = if (w.rxBytes > 0L) w.rxBytes else (loc?.wifiRx ?: 0L)
+            val finalWTx = if (w.txBytes > 0L) w.txBytes else (loc?.wifiTx ?: 0L)
+            val finalMRx = if (m.rxBytes > 0L) m.rxBytes else (loc?.mobileRx ?: 0L)
+            val finalMTx = if (m.txBytes > 0L) m.txBytes else (loc?.mobileTx ?: 0L)
+
+            result.add(
+                HourlyPoint(
+                    hourStartMillis = hStart,
+                    hourLabel = label,
+                    wifiRx = finalWRx,
+                    wifiTx = finalWTx,
+                    mobileRx = finalMRx,
+                    mobileTx = finalMTx
+                )
+            )
+        }
+        return result
+    }
+
+    private fun queryAccurateDailyChart(days: Int, includeMonth: Boolean): List<HourlyPoint> {
         val now = System.currentTimeMillis()
         val useOs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             PermissionHelper.hasUsageStatsPermission(context)
@@ -364,6 +393,13 @@ class CoreTrafficEngine(
             set(Calendar.MILLISECOND, 0)
         }
         val todayStart = cal.timeInMillis
+        val firstDayStart = Calendar.getInstance().apply {
+            timeInMillis = todayStart
+            add(Calendar.DAY_OF_YEAR, -(days - 1))
+        }.timeInMillis
+
+        val wifiSlots = if (useOs) fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_WIFI, firstDayStart, now) else emptyList()
+        val mobileSlots = if (useOs) fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_MOBILE, firstDayStart, now) else emptyList()
         val points = ArrayList<HourlyPoint>(days)
 
         for (offset in (days - 1) downTo 0) {
@@ -378,36 +414,166 @@ class CoreTrafficEngine(
             }
             val dEnd = if (offset == 0) now else (nextCal.timeInMillis - 1L)
 
-            val traffic = if (useOs) {
-                val os = queryOsDeviceStats(dStart, dEnd)
-                if (os.grandTotal > 0L) os else db.queryRange("core_hourly", dStart, dEnd)
-            } else {
-                db.queryRange("core_hourly", dStart, dEnd)
-            }
+            val w = if (useOs) sumClippedSlots(wifiSlots, dStart, dEnd) else db.queryRange("core_hourly", dStart, dEnd).wifi
+            val m = if (useOs) sumClippedSlots(mobileSlots, dStart, dEnd) else db.queryRange("core_hourly", dStart, dEnd).mobile
 
             points.add(
                 HourlyPoint(
                     hourStartMillis = dStart,
                     hourLabel = sdf.format(Date(dStart)),
-                    wifiRx = traffic.wifi.rxBytes,
-                    wifiTx = traffic.wifi.txBytes,
-                    mobileRx = traffic.mobile.rxBytes,
-                    mobileTx = traffic.mobile.txBytes
+                    wifiRx = w.rxBytes,
+                    wifiTx = w.txBytes,
+                    mobileRx = m.rxBytes,
+                    mobileTx = m.txBytes
                 )
             )
         }
         return points
     }
 
-    fun queryCore24HourChart(): List<HourlyPoint> {
-        val now = System.currentTimeMillis()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
-            val points = queryOsHourly24(now)
-            if (points.any { it.totalFor(NetworkFilter.ALL) > 0L }) {
-                return points
+    /**
+     * استعلام دقیق از جزئیات هسته با برش دقیق زمانی و حذف خودکار دوبارشماری ترافیک فیلترشکن در هر بازه
+     */
+    private fun queryExactOsTraffic(start: Long, end: Long): CombinedTraffic {
+        val wifiSlots = fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_WIFI, start, end)
+        val mobileSlots = fetchDeduplicatedOsSlots(ConnectivityManager.TYPE_MOBILE, start, end)
+        return CombinedTraffic(
+            wifi = sumClippedSlots(wifiSlots, start, end),
+            mobile = sumClippedSlots(mobileSlots, start, end)
+        )
+    }
+
+    private fun fetchDeduplicatedOsSlots(
+        networkType: Int,
+        start: Long,
+        end: Long
+    ): List<TimeSlotBucket> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+            ?: return emptyList()
+
+        val vpnUids = getVpnAppUids()
+        val smartFilter = prefs.vpnSmartFilter
+
+        // کلید هر بلوک زمانی: Pair(startTimeStamp, endTimeStamp) -> [vpnRx, vpnTx, otherRx, otherTx]
+        val slotMap = LinkedHashMap<Pair<Long, Long>, LongArray>()
+
+        val subIdToUse = if (networkType == ConnectivityManager.TYPE_MOBILE) null else null
+        var loaded = readDetailsIntoMap(nsm, networkType, subIdToUse, start, end, vpnUids, slotMap)
+        if (!loaded && networkType == ConnectivityManager.TYPE_MOBILE) {
+            val legacySub = getLegacySubscriberId()
+            if (legacySub != null) {
+                loaded = readDetailsIntoMap(nsm, networkType, legacySub, start, end, vpnUids, slotMap)
             }
         }
-        return db.queryLast24HoursLocal(now)
+
+        if (!loaded || slotMap.isEmpty()) {
+            // پشتیبان در صورت خالی بودن queryDetails روی برخی نسخه های قدیمی
+            val fallback = queryDeviceBucket(nsm, networkType, null, start, end)
+            return if (fallback.totalBytes > 0L) {
+                listOf(TimeSlotBucket(start, end, fallback.rxBytes, fallback.txBytes))
+            } else {
+                emptyList()
+            }
+        }
+
+        val result = ArrayList<TimeSlotBucket>(slotMap.size)
+        for ((window, arr) in slotMap) {
+            val vpnRx = arr[0]
+            val vpnTx = arr[1]
+            val otherRx = arr[2]
+            val otherTx = arr[3]
+
+            val finalRx = deduplicateVpnPair(vpnRx, otherRx, smartFilter)
+            val finalTx = deduplicateVpnPair(vpnTx, otherTx, smartFilter)
+            if (finalRx > 0L || finalTx > 0L) {
+                result.add(TimeSlotBucket(window.first, window.second, finalRx, finalTx))
+            }
+        }
+        return result
+    }
+
+    private fun deduplicateVpnPair(vpnBytes: Long, otherBytes: Long, smartFilter: Boolean): Long {
+        val rawSum = vpnBytes + otherBytes
+        if (!smartFilter || vpnBytes < 100L * 1024L || otherBytes < 100L * 1024L) {
+            return rawSum
+        }
+        // اگر سیستم عامل ترافیک تونل را هم روی فیلترشکن و هم روی برنامه ها ثبت کرده باشد، مقدار تکراری حذف می شود
+        val smaller = minOf(vpnBytes, otherBytes).toDouble()
+        val larger = maxOf(vpnBytes, otherBytes).toDouble()
+        return if (smaller / larger >= 0.60) {
+            rawSum - minOf(vpnBytes, otherBytes)
+        } else {
+            rawSum
+        }
+    }
+
+    private fun readDetailsIntoMap(
+        nsm: NetworkStatsManager,
+        networkType: Int,
+        subscriberId: String?,
+        start: Long,
+        end: Long,
+        vpnUids: Set<Int>,
+        slotMap: MutableMap<Pair<Long, Long>, LongArray>
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        var added = false
+        runCatching {
+            val stats = nsm.queryDetails(networkType, subscriberId, start, end)
+            val bucket = NetworkStats.Bucket()
+            while (stats.hasNextBucket()) {
+                stats.getNextBucket(bucket)
+                val rx = bucket.rxBytes.coerceAtLeast(0L)
+                val tx = bucket.txBytes.coerceAtLeast(0L)
+                if (rx + tx <= 0L) continue
+                val key = Pair(bucket.startTimeStamp, bucket.endTimeStamp)
+                val arr = slotMap.getOrPut(key) { LongArray(4) }
+                if (vpnUids.contains(bucket.uid)) {
+                    arr[0] += rx
+                    arr[1] += tx
+                } else {
+                    arr[2] += rx
+                    arr[3] += tx
+                }
+                added = true
+            }
+            stats.close()
+        }
+        return added
+    }
+
+    private fun sumClippedSlots(
+        slots: List<TimeSlotBucket>,
+        winStart: Long,
+        winEnd: Long
+    ): TrafficBytes {
+        if (slots.isEmpty() || winEnd <= winStart) return TrafficBytes()
+        var rxTotal = 0.0
+        var txTotal = 0.0
+
+        for (slot in slots) {
+            val dur = slot.endMs - slot.startMs
+            if (dur <= 0L) {
+                if (slot.startMs in winStart..winEnd) {
+                    rxTotal += slot.rxBytes
+                    txTotal += slot.txBytes
+                }
+            } else {
+                val ovStart = maxOf(winStart, slot.startMs)
+                val ovEnd = minOf(winEnd, slot.endMs)
+                val overlap = ovEnd - ovStart
+                if (overlap > 0L) {
+                    val ratio = overlap.toDouble() / dur.toDouble()
+                    rxTotal += slot.rxBytes.toDouble() * ratio
+                    txTotal += slot.txBytes.toDouble() * ratio
+                }
+            }
+        }
+        return TrafficBytes(
+            rxBytes = rxTotal.toLong().coerceAtLeast(0L),
+            txBytes = txTotal.toLong().coerceAtLeast(0L)
+        )
     }
 
     fun queryManualUsage(period: ManualPeriod): CombinedTraffic {
@@ -485,7 +651,6 @@ class CoreTrafficEngine(
                 }
             }
 
-            // حالت جایگزین بدون کلید تکراری (یکتا بر اساس UID)
             val fallbackByUid = mutableMapOf<Int, AppUsageItem>()
             val apps = runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }.getOrDefault(emptyList())
             for (app in apps) {
@@ -523,22 +688,6 @@ class CoreTrafficEngine(
         }.getOrDefault(pkg)
     }
 
-    private fun queryOsDeviceStats(start: Long, end: Long): CombinedTraffic {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return CombinedTraffic()
-        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
-            ?: return CombinedTraffic()
-
-        val wifi = queryDeviceBucket(nsm, ConnectivityManager.TYPE_WIFI, null, start, end)
-        var mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, null, start, end)
-        if (mobile.totalBytes == 0L) {
-            val subId = getLegacySubscriberId()
-            if (subId != null) {
-                mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, subId, start, end)
-            }
-        }
-        return CombinedTraffic(wifi = wifi, mobile = mobile)
-    }
-
     private fun queryDeviceBucket(
         nsm: NetworkStatsManager,
         networkType: Int,
@@ -554,42 +703,6 @@ class CoreTrafficEngine(
                 txBytes = bucket.txBytes.coerceAtLeast(0L)
             )
         }.getOrDefault(TrafficBytes())
-    }
-
-    private fun queryOsHourly24(now: Long): List<HourlyPoint> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
-        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
-            ?: return emptyList()
-
-        val currentHour = TrafficDatabase.alignToHour(now)
-        val startHour = currentHour - 23L * 3600L * 1000L
-        val cal = Calendar.getInstance()
-        val subId = getLegacySubscriberId()
-        val points = ArrayList<HourlyPoint>(24)
-
-        for (i in 0 until 24) {
-            val hStart = startHour + i * 3600L * 1000L
-            val hEnd = if (i == 23) now else hStart + 3600L * 1000L
-            cal.timeInMillis = hStart
-            val label = String.format(Locale.US, "%02d", cal.get(Calendar.HOUR_OF_DAY))
-
-            val wifi = queryDeviceBucket(nsm, ConnectivityManager.TYPE_WIFI, null, hStart, hEnd)
-            var mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, null, hStart, hEnd)
-            if (mobile.totalBytes == 0L && subId != null) {
-                mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, subId, hStart, hEnd)
-            }
-            points.add(
-                HourlyPoint(
-                    hourStartMillis = hStart,
-                    hourLabel = label,
-                    wifiRx = wifi.rxBytes,
-                    wifiTx = wifi.txBytes,
-                    mobileRx = mobile.rxBytes,
-                    mobileTx = mobile.txBytes
-                )
-            )
-        }
-        return points
     }
 
     private fun collectPerAppBuckets(
