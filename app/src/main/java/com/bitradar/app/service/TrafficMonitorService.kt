@@ -31,6 +31,7 @@ import com.bitradar.app.data.DisplayConfigManager
 import com.bitradar.app.data.DisplayUnit
 import com.bitradar.app.data.LiveSpeedSnapshot
 import com.bitradar.app.data.ManualPeriod
+import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.PrefsManager
 import com.bitradar.app.data.StatusBarSpeedMode
 import com.bitradar.app.data.TimeRange
@@ -101,16 +102,54 @@ class TrafficMonitorService : Service() {
             var cachedToday = engine.queryCoreUsage(TimeRange.DAILY)
             var lastHeavyQuerySec = 0
 
+            // کالیبراسیون خودکار ضریب فیلترشکن با هسته اندروید روی گوشی کاربر
+            var wifiVpnDivisor = 2.0
+            var calibSec = 0
+            var calibRawWifiSum = 0L
+            var calibKernelStart = engine.queryKernelTodayWifiTotal()
+
             while (isActive) {
                 delay(1000L)
                 val currSample = engine.readPhysicalCounterSample()
                 val vpnActive = engine.isVpnActive()
                 val activeNet = engine.getActivePhysicalNetwork()
+
+                if (!currSample.valid) {
+                    continue
+                }
+                if (!prevSample.valid) {
+                    prevSample = currSample
+                    continue
+                }
+
+                if (vpnActive && prefs.vpnSmartFilter && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
+                    calibRawWifiSum += engine.computeRawWifiDelta(prevSample, currSample)
+                    calibSec++
+                    if (calibSec >= 30) {
+                        val kernelEnd = engine.queryKernelTodayWifiTotal()
+                        if (calibKernelStart != null && kernelEnd != null && kernelEnd > calibKernelStart) {
+                            val kernelDelta = kernelEnd - calibKernelStart
+                            if (kernelDelta >= 256L * 1024L && calibRawWifiSum > 0L) {
+                                val ratio = calibRawWifiSum.toDouble() / kernelDelta.toDouble()
+                                wifiVpnDivisor = if (ratio > 1.55) 2.0 else 1.0
+                            }
+                        }
+                        calibSec = 0
+                        calibRawWifiSum = 0L
+                        calibKernelStart = kernelEnd
+                    }
+                } else {
+                    calibSec = 0
+                    calibRawWifiSum = 0L
+                    calibKernelStart = engine.queryKernelTodayWifiTotal()
+                }
+
                 val cleanDeltas = engine.computeCleanDeltas(
                     prev = prevSample,
                     curr = currSample,
                     vpnActive = vpnActive,
-                    smartFilter = prefs.vpnSmartFilter
+                    smartFilter = prefs.vpnSmartFilter,
+                    wifiVpnDivisor = wifiVpnDivisor
                 )
                 prevSample = currSample
 
@@ -261,10 +300,7 @@ class TrafficMonitorService : Service() {
             }
         }
 
-        val vpnTag = if (vpnActive) {
-            if (lang == AppLanguage.FA) " | VPN" else " | VPN"
-        } else ""
-
+        val vpnTag = if (vpnActive) " | VPN" else ""
         val contentText = if (lang == AppLanguage.FA) {
             "وای‌فای: $wifiStr  •  دیتا: $mobStr$vpnTag"
         } else {
@@ -302,9 +338,6 @@ class TrafficMonitorService : Service() {
         return builder.build()
     }
 
-    /**
-     * تولید آیکون زنده با درشت ترین و خواناترین فونت ممکن برای نوار بالای گوشی
-     */
     private fun createLargeSpeedIconBitmap(
         rxBps: Long,
         txBps: Long,
@@ -380,7 +413,6 @@ class TrafficMonitorService : Service() {
         }
 
         val numStr = when {
-            v >= 100.0 -> String.format(Locale.US, "%.0f", v)
             v >= 10.0 -> String.format(Locale.US, "%.0f", v)
             v >= 0.1 -> String.format(Locale.US, "%.1f", v)
             else -> "0"
