@@ -1,0 +1,529 @@
+package com.bitradar.app.core
+
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.os.Build
+import android.telephony.TelephonyManager
+import com.bitradar.app.data.AppUsageItem
+import com.bitradar.app.data.CombinedTraffic
+import com.bitradar.app.data.HourlyPoint
+import com.bitradar.app.data.ManualPeriod
+import com.bitradar.app.data.NetworkFilter
+import com.bitradar.app.data.PrefsManager
+import com.bitradar.app.data.TimeRange
+import com.bitradar.app.data.TrafficBytes
+import com.bitradar.app.data.TrafficDatabase
+import com.bitradar.app.data.WidgetCoreScope
+import java.io.File
+import java.util.Calendar
+
+data class PhysicalCounterSample(
+    val wifiRx: Long,
+    val wifiTx: Long,
+    val mobileRx: Long,
+    val mobileTx: Long,
+    val vpnUidRx: Long,
+    val vpnUidTx: Long,
+    val fromProcNetDev: Boolean
+)
+
+class CoreTrafficEngine(
+    private val context: Context,
+    private val db: TrafficDatabase,
+    private val prefs: PrefsManager
+) {
+
+    private var cachedVpnUids: Set<Int> = emptySet()
+    private var lastVpnScanTime: Long = 0L
+
+    fun isVpnActive(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val networks = cm.allNetworks
+            networks.any { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            cm.getNetworkInfo(ConnectivityManager.TYPE_VPN)?.isConnected == true
+        }
+    }
+
+    fun getActivePhysicalNetwork(): NetworkFilter {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return NetworkFilter.ALL
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = cm.activeNetwork
+            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
+            if (activeCaps != null) {
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return NetworkFilter.WIFI
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return NetworkFilter.MOBILE
+            }
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) return NetworkFilter.WIFI
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                ) return NetworkFilter.MOBILE
+            }
+            return NetworkFilter.ALL
+        } else {
+            @Suppress("DEPRECATION")
+            val info = cm.activeNetworkInfo ?: return NetworkFilter.ALL
+            @Suppress("DEPRECATION")
+            return when (info.type) {
+                ConnectivityManager.TYPE_WIFI -> NetworkFilter.WIFI
+                ConnectivityManager.TYPE_MOBILE -> NetworkFilter.MOBILE
+                else -> NetworkFilter.ALL
+            }
+        }
+    }
+
+    fun getVpnAppUids(): Set<Int> {
+        val now = System.currentTimeMillis()
+        if (cachedVpnUids.isNotEmpty() && now - lastVpnScanTime < 60_000L) {
+            return cachedVpnUids
+        }
+        val uids = mutableSetOf<Int>()
+        runCatching {
+            val pm = context.packageManager
+            val intent = Intent("android.net.VpnService")
+            val services = pm.queryIntentServices(intent, 0)
+            for (info in services) {
+                val appInfo = info.serviceInfo?.applicationInfo
+                if (appInfo != null) {
+                    uids.add(appInfo.uid)
+                }
+            }
+        }
+        cachedVpnUids = uids
+        lastVpnScanTime = now
+        return uids
+    }
+
+    fun readPhysicalCounterSample(): PhysicalCounterSample {
+        val proc = readProcNetDev()
+        if (proc != null) {
+            return proc
+        }
+
+        val totalRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+        val totalTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+        val mobileRx = TrafficStats.getMobileRxBytes().coerceAtLeast(0L)
+        val mobileTx = TrafficStats.getMobileTxBytes().coerceAtLeast(0L)
+        val nonMobileRx = (totalRx - mobileRx).coerceAtLeast(0L)
+        val nonMobileTx = (totalTx - mobileTx).coerceAtLeast(0L)
+
+        var vpnRx = 0L
+        var vpnTx = 0L
+        for (uid in getVpnAppUids()) {
+            val r = TrafficStats.getUidRxBytes(uid)
+            val t = TrafficStats.getUidTxBytes(uid)
+            if (r > 0L) vpnRx += r
+            if (t > 0L) vpnTx += t
+        }
+
+        return PhysicalCounterSample(
+            wifiRx = nonMobileRx,
+            wifiTx = nonMobileTx,
+            mobileRx = mobileRx,
+            mobileTx = mobileTx,
+            vpnUidRx = vpnRx,
+            vpnUidTx = vpnTx,
+            fromProcNetDev = false
+        )
+    }
+
+    fun computeCleanDeltas(
+        prev: PhysicalCounterSample,
+        curr: PhysicalCounterSample,
+        vpnActive: Boolean,
+        smartFilter: Boolean
+    ): CombinedTraffic {
+        if (curr.fromProcNetDev && prev.fromProcNetDev) {
+            return CombinedTraffic(
+                wifi = TrafficBytes(
+                    rxBytes = (curr.wifiRx - prev.wifiRx).coerceAtLeast(0L),
+                    txBytes = (curr.wifiTx - prev.wifiTx).coerceAtLeast(0L)
+                ),
+                mobile = TrafficBytes(
+                    rxBytes = (curr.mobileRx - prev.mobileRx).coerceAtLeast(0L),
+                    txBytes = (curr.mobileTx - prev.mobileTx).coerceAtLeast(0L)
+                )
+            )
+        }
+
+        var dMobRx = (curr.mobileRx - prev.mobileRx).coerceAtLeast(0L)
+        var dMobTx = (curr.mobileTx - prev.mobileTx).coerceAtLeast(0L)
+        var dWifiRx = (curr.wifiRx - prev.wifiRx).coerceAtLeast(0L)
+        var dWifiTx = (curr.wifiTx - prev.wifiTx).coerceAtLeast(0L)
+
+        if (vpnActive && smartFilter) {
+            val dVpnRx = (curr.vpnUidRx - prev.vpnUidRx).coerceAtLeast(0L)
+            val dVpnTx = (curr.vpnUidTx - prev.vpnUidTx).coerceAtLeast(0L)
+            val activeNet = getActivePhysicalNetwork()
+
+            if (activeNet == NetworkFilter.MOBILE) {
+                // روی دیتای سیم کارت، ترافیک تونل مجازی به اشتباه در بخش غیرموبایل اضافه می شود
+                if (dWifiRx > 0L && dMobRx > 0L) {
+                    dWifiRx = 0L
+                }
+                if (dWifiTx > 0L && dMobTx > 0L) {
+                    dWifiTx = 0L
+                }
+            } else {
+                // روی وای فای اگر هسته ترافیک تونل را دو بار شمرده باشد، بخش تکراری حذف می شود
+                if (dVpnRx > 1024L && dWifiRx >= (dVpnRx * 1.65).toLong()) {
+                    dWifiRx = (dWifiRx - (dVpnRx * 0.96).toLong()).coerceAtLeast(dVpnRx)
+                }
+                if (dVpnTx > 1024L && dWifiTx >= (dVpnTx * 1.65).toLong()) {
+                    dWifiTx = (dWifiTx - (dVpnTx * 0.96).toLong()).coerceAtLeast(dVpnTx)
+                }
+            }
+        }
+
+        return CombinedTraffic(
+            wifi = TrafficBytes(dWifiRx, dWifiTx),
+            mobile = TrafficBytes(dMobRx, dMobTx)
+        )
+    }
+
+    private fun readProcNetDev(): PhysicalCounterSample? {
+        return runCatching {
+            val file = File("/proc/net/dev")
+            if (!file.exists() || !file.canRead()) return null
+            var wifiRx = 0L
+            var wifiTx = 0L
+            var mobileRx = 0L
+            var mobileTx = 0L
+            var foundAny = false
+
+            file.forEachLine { line ->
+                val idx = line.indexOf(':')
+                if (idx <= 0) return@forEachLine
+                val iface = line.substring(0, idx).trim().lowercase()
+                if (iface.startsWith("lo") ||
+                    iface.startsWith("tun") ||
+                    iface.startsWith("tap") ||
+                    iface.startsWith("ppp") ||
+                    iface.startsWith("dummy") ||
+                    iface.startsWith("sit") ||
+                    iface.startsWith("v4-") ||
+                    iface.startsWith("ip6")
+                ) {
+                    return@forEachLine
+                }
+
+                val cols = line.substring(idx + 1).trim().split(Regex("\\s+"))
+                if (cols.size < 10) return@forEachLine
+                val rx = cols[0].toLongOrNull() ?: return@forEachLine
+                val tx = cols[8].toLongOrNull() ?: return@forEachLine
+
+                when {
+                    iface.startsWith("wlan") || iface.startsWith("eth") || iface.startsWith("ap") -> {
+                        wifiRx += rx
+                        wifiTx += tx
+                        foundAny = true
+                    }
+                    iface.startsWith("rmnet") ||
+                        iface.startsWith("ccmni") ||
+                        iface.startsWith("pdp") ||
+                        iface.startsWith("wwan") ||
+                        iface.startsWith("clat") ||
+                        iface.startsWith("seth_lte") -> {
+                        mobileRx += rx
+                        mobileTx += tx
+                        foundAny = true
+                    }
+                }
+            }
+
+            if (!foundAny) null else PhysicalCounterSample(
+                wifiRx = wifiRx,
+                wifiTx = wifiTx,
+                mobileRx = mobileRx,
+                mobileTx = mobileTx,
+                vpnUidRx = 0L,
+                vpnUidTx = 0L,
+                fromProcNetDev = true
+            )
+        }.getOrNull()
+    }
+
+    fun getTimeWindow(range: TimeRange, now: Long = System.currentTimeMillis()): Pair<Long, Long> {
+        val start = when (range) {
+            TimeRange.HOURLY -> now - 3600L * 1000L
+            TimeRange.DAILY -> now - 24L * 3600L * 1000L
+            TimeRange.WEEKLY -> now - 7L * 24L * 3600L * 1000L
+            TimeRange.MONTHLY -> now - 30L * 24L * 3600L * 1000L
+        }
+        return Pair(start, now)
+    }
+
+    fun queryCoreForWidgetScope(scope: WidgetCoreScope): CombinedTraffic {
+        val range = when (scope) {
+            WidgetCoreScope.HOURLY -> TimeRange.HOURLY
+            WidgetCoreScope.DAILY -> TimeRange.DAILY
+            WidgetCoreScope.WEEKLY -> TimeRange.WEEKLY
+            WidgetCoreScope.MONTHLY -> TimeRange.MONTHLY
+        }
+        return queryCoreUsage(range)
+    }
+
+    fun queryCoreUsage(range: TimeRange): CombinedTraffic {
+        val (start, end) = getTimeWindow(range)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+            val osStats = queryOsDeviceStats(start, end)
+            if (osStats.grandTotal > 0L) {
+                return osStats
+            }
+        }
+        return db.queryRange("core_hourly", start, end)
+    }
+
+    fun queryCore24HourChart(): List<HourlyPoint> {
+        val now = System.currentTimeMillis()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+            val points = queryOsHourly24(now)
+            if (points.any { it.totalFor(NetworkFilter.ALL) > 0L }) {
+                return points
+            }
+        }
+        return db.queryLast24HoursLocal(now)
+    }
+
+    fun queryManualUsage(period: ManualPeriod): CombinedTraffic {
+        val now = System.currentTimeMillis()
+        val windowStart = when (period) {
+            ManualPeriod.SINCE_RESET -> 0L
+            ManualPeriod.ONE_HOUR -> now - 3600L * 1000L
+            ManualPeriod.ONE_DAY -> now - 24L * 3600L * 1000L
+            ManualPeriod.ONE_WEEK -> now - 7L * 24L * 3600L * 1000L
+            ManualPeriod.ONE_MONTH -> now - 30L * 24L * 3600L * 1000L
+        }
+        val wifiStart = maxOf(windowStart, prefs.manualResetWifiAt)
+        val mobileStart = maxOf(windowStart, prefs.manualResetMobileAt)
+        val wifiPart = db.queryRange("manual_hourly", wifiStart, now).wifi
+        val mobilePart = db.queryRange("manual_hourly", mobileStart, now).mobile
+        return CombinedTraffic(wifi = wifiPart, mobile = mobilePart)
+    }
+
+    fun queryPerAppUsage(range: TimeRange): List<AppUsageItem> {
+        val (start, end) = getTimeWindow(range)
+        val vpnUids = getVpnAppUids()
+        val pm = context.packageManager
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+            val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+            if (nsm != null) {
+                val map = mutableMapOf<Int, LongArray>() // 0:wRx, 1:wTx, 2:mRx, 3:mTx
+                collectPerAppBuckets(nsm, ConnectivityManager.TYPE_WIFI, null, start, end, map, isWifi = true)
+                val mobileAdded = collectPerAppBuckets(
+                    nsm,
+                    ConnectivityManager.TYPE_MOBILE,
+                    null,
+                    start,
+                    end,
+                    map,
+                    isWifi = false
+                )
+                if (!mobileAdded) {
+                    val subId = getLegacySubscriberId()
+                    if (subId != null) {
+                        collectPerAppBuckets(
+                            nsm,
+                            ConnectivityManager.TYPE_MOBILE,
+                            subId,
+                            start,
+                            end,
+                            map,
+                            isWifi = false
+                        )
+                    }
+                }
+
+                val list = mutableListOf<AppUsageItem>()
+                for ((uid, arr) in map) {
+                    val total = arr[0] + arr[1] + arr[2] + arr[3]
+                    if (total <= 0L) continue
+                    val pkgs = pm.getPackagesForUid(uid)
+                    val pkg = pkgs?.firstOrNull() ?: "uid.$uid"
+                    val label = resolveAppName(pm, uid, pkg)
+                    list.add(
+                        AppUsageItem(
+                            packageName = pkg,
+                            appName = label,
+                            uid = uid,
+                            wifiRx = arr[0],
+                            wifiTx = arr[1],
+                            mobileRx = arr[2],
+                            mobileTx = arr[3],
+                            isVpnApp = vpnUids.contains(uid)
+                        )
+                    )
+                }
+                return list.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
+            }
+        }
+
+        // پشتیبان برای اندروید ۵: خواندن مصرف هر برنامه از شمارنده مستقیم هسته
+        val fallbackList = mutableListOf<AppUsageItem>()
+        runCatching {
+            val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            for (app in apps) {
+                val rx = TrafficStats.getUidRxBytes(app.uid).coerceAtLeast(0L)
+                val tx = TrafficStats.getUidTxBytes(app.uid).coerceAtLeast(0L)
+                if (rx + tx <= 0L) continue
+                val label = runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(app.packageName)
+                fallbackList.add(
+                    AppUsageItem(
+                        packageName = app.packageName,
+                        appName = label,
+                        uid = app.uid,
+                        wifiRx = rx,
+                        wifiTx = tx,
+                        mobileRx = 0L,
+                        mobileTx = 0L,
+                        isVpnApp = vpnUids.contains(app.uid)
+                    )
+                )
+            }
+        }
+        return fallbackList.sortedByDescending { it.totalFor(NetworkFilter.ALL) }
+    }
+
+    private fun resolveAppName(pm: PackageManager, uid: Int, pkg: String): String {
+        if (uid == 0) return "Android OS / Kernel"
+        if (uid == 1000) return "Android System"
+        if (uid == NetworkStats.Bucket.UID_TETHERING) return "Hotspot / Tethering"
+        if (uid == NetworkStats.Bucket.UID_REMOVED) return "Removed Apps"
+        return runCatching {
+            val info = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(info).toString()
+        }.getOrDefault(pkg)
+    }
+
+    private fun queryOsDeviceStats(start: Long, end: Long): CombinedTraffic {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return CombinedTraffic()
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+            ?: return CombinedTraffic()
+
+        val wifi = queryDeviceBucket(nsm, ConnectivityManager.TYPE_WIFI, null, start, end)
+        var mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, null, start, end)
+        if (mobile.totalBytes == 0L) {
+            val subId = getLegacySubscriberId()
+            if (subId != null) {
+                mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, subId, start, end)
+            }
+        }
+        return CombinedTraffic(wifi = wifi, mobile = mobile)
+    }
+
+    private fun queryDeviceBucket(
+        nsm: NetworkStatsManager,
+        networkType: Int,
+        subscriberId: String?,
+        start: Long,
+        end: Long
+    ): TrafficBytes {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return TrafficBytes()
+        return runCatching {
+            val bucket = nsm.querySummaryForDevice(networkType, subscriberId, start, end)
+            TrafficBytes(
+                rxBytes = bucket.rxBytes.coerceAtLeast(0L),
+                txBytes = bucket.txBytes.coerceAtLeast(0L)
+            )
+        }.getOrDefault(TrafficBytes())
+    }
+
+    private fun queryOsHourly24(now: Long): List<HourlyPoint> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return emptyList()
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+            ?: return emptyList()
+
+        val currentHour = TrafficDatabase.alignToHour(now)
+        val startHour = currentHour - 23L * 3600L * 1000L
+        val cal = Calendar.getInstance()
+        val subId = getLegacySubscriberId()
+        val points = ArrayList<HourlyPoint>(24)
+
+        for (i in 0 until 24) {
+            val hStart = startHour + i * 3600L * 1000L
+            val hEnd = if (i == 23) now else hStart + 3600L * 1000L
+            cal.timeInMillis = hStart
+            val label = String.format("%02d", cal.get(Calendar.HOUR_OF_DAY))
+
+            val wifi = queryDeviceBucket(nsm, ConnectivityManager.TYPE_WIFI, null, hStart, hEnd)
+            var mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, null, hStart, hEnd)
+            if (mobile.totalBytes == 0L && subId != null) {
+                mobile = queryDeviceBucket(nsm, ConnectivityManager.TYPE_MOBILE, subId, hStart, hEnd)
+            }
+            points.add(
+                HourlyPoint(
+                    hourStartMillis = hStart,
+                    hourLabel = label,
+                    wifiRx = wifi.rxBytes,
+                    wifiTx = wifi.txBytes,
+                    mobileRx = mobile.rxBytes,
+                    mobileTx = mobile.txBytes
+                )
+            )
+        }
+        return points
+    }
+
+    private fun collectPerAppBuckets(
+        nsm: NetworkStatsManager,
+        networkType: Int,
+        subscriberId: String?,
+        start: Long,
+        end: Long,
+        target: MutableMap<Int, LongArray>,
+        isWifi: Boolean
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        var addedAny = false
+        runCatching {
+            val stats = nsm.querySummary(networkType, subscriberId, start, end)
+            val bucket = NetworkStats.Bucket()
+            while (stats.hasNextBucket()) {
+                stats.getNextBucket(bucket)
+                val rx = bucket.rxBytes.coerceAtLeast(0L)
+                val tx = bucket.txBytes.coerceAtLeast(0L)
+                if (rx + tx <= 0L) continue
+                val arr = target.getOrPut(bucket.uid) { LongArray(4) }
+                if (isWifi) {
+                    arr[0] += rx
+                    arr[1] += tx
+                } else {
+                    arr[2] += rx
+                    arr[3] += tx
+                }
+                addedAny = true
+            }
+            stats.close()
+        }
+        return addedAny
+    }
+
+    @Suppress("DEPRECATION", "MissingPermission", "HardwareIds")
+    private fun getLegacySubscriberId(): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return null
+        if (!PermissionHelper.hasPhoneStatePermission(context)) return null
+        return runCatching {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            tm?.subscriberId
+        }.getOrNull()
+    }
+}
