@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.CellIdentityGsm
@@ -24,9 +25,13 @@ import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import com.bitradar.app.data.CellularSignalState
+import com.bitradar.app.data.NearbyWifiItem
 import com.bitradar.app.data.WifiSignalState
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -72,8 +77,131 @@ class SignalRadarEngine(private val context: Context) {
     }
 
     /**
-     * خواندن همزمان مشخصات آنتن هر دو سیم کارت فعال گوشی (در اندروید 7 به بالا به شکل مجزا برای هر سیم کارت)
+     * شروع اسکن جدید شبکه های وای فای اطراف (با رعایت محدودیت سیستمی اندروید)
      */
+    @Suppress("DEPRECATION", "MissingPermission")
+    fun triggerNearbyWifiScan(): Boolean {
+        if (!PermissionHelper.hasLocationPermission(context)) return false
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return false
+        if (!wm.isWifiEnabled) return false
+        return runCatching { wm.startScan() }.getOrDefault(false)
+    }
+
+    /**
+     * استخراج کامل مشخصات تمام وای فای های اطراف:
+     * نام شبکه، مک آدرس، باند و کانال، پهنای باند کانال، نسل وای فای، پروتکل رمزنگاری، WPS و فاصله تقریبی
+     */
+    @Suppress("DEPRECATION", "MissingPermission")
+    fun readNearbyWifiNetworks(): List<NearbyWifiItem> {
+        if (!PermissionHelper.hasLocationPermission(context)) return emptyList()
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return emptyList()
+        if (!wm.isWifiEnabled) return emptyList()
+
+        val connectedBssid = runCatching { wm.connectionInfo?.bssid?.lowercase() }.getOrNull()
+        val results: List<ScanResult> = runCatching { wm.scanResults ?: emptyList() }.getOrDefault(emptyList())
+        if (results.isEmpty()) return emptyList()
+
+        return results.mapNotNull { sr ->
+            val bssid = sr.BSSID?.uppercase() ?: return@mapNotNull null
+            val rawSsid = sr.SSID?.trim() ?: ""
+            val isHidden = rawSsid.isBlank()
+            val rssi = sr.level
+            val quality = ((rssi + 100) * 100 / 65).coerceIn(0, 100)
+            val freq = sr.frequency
+            val band = when {
+                freq >= 5925 -> "6 GHz"
+                freq >= 4900 -> "5 GHz"
+                freq >= 2400 -> "2.4 GHz"
+                else -> "--"
+            }
+            val channel = frequencyToChannel(freq)
+            val widthMhz = resolveChannelWidthMhz(sr)
+            val standard = resolveWifiStandard(sr, freq)
+            val caps = sr.capabilities ?: ""
+            val security = parseSecurityProtocol(caps)
+            val hasWps = caps.contains("WPS", ignoreCase = true)
+            val distance = estimateWifiDistanceMeters(rssi, freq)
+            val isCurrent = connectedBssid != null && connectedBssid == bssid.lowercase()
+
+            NearbyWifiItem(
+                ssid = if (isHidden) "" else rawSsid,
+                bssid = bssid,
+                isHidden = isHidden,
+                rssiDbm = rssi,
+                qualityPercent = quality,
+                frequencyMhz = freq,
+                bandLabel = band,
+                channel = channel,
+                channelWidthMhz = widthMhz,
+                wifiStandard = standard,
+                securityProtocol = security,
+                hasWps = hasWps,
+                approxDistanceMeters = distance,
+                isConnectedCurrent = isCurrent
+            )
+        }.sortedWith(
+            compareByDescending<NearbyWifiItem> { it.isConnectedCurrent }
+                .thenByDescending { it.rssiDbm }
+        )
+    }
+
+    private fun resolveChannelWidthMhz(sr: ScanResult): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return 20
+        return when (sr.channelWidth) {
+            ScanResult.CHANNEL_WIDTH_20MHZ -> 20
+            ScanResult.CHANNEL_WIDTH_40MHZ -> 40
+            ScanResult.CHANNEL_WIDTH_80MHZ -> 80
+            ScanResult.CHANNEL_WIDTH_160MHZ,
+            ScanResult.CHANNEL_WIDTH_80MHZ_PLUS_MHZ -> 160
+            else -> 20
+        }
+    }
+
+    private fun resolveWifiStandard(sr: ScanResult, freqMhz: Int): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val std = sr.wifiStandard
+            return when (std) {
+                ScanResult.WIFI_STANDARD_LEGACY -> "Wi-Fi 1-3 (a/b/g)"
+                ScanResult.WIFI_STANDARD_11N -> "Wi-Fi 4 (802.11n)"
+                ScanResult.WIFI_STANDARD_11AC -> "Wi-Fi 5 (802.11ac)"
+                ScanResult.WIFI_STANDARD_11AX -> if (freqMhz >= 5925) "Wi-Fi 6E (ax)" else "Wi-Fi 6 (802.11ax)"
+                8 -> "Wi-Fi 7 (802.11be)"
+                else -> if (freqMhz >= 4900) "Wi-Fi 5+" else "Wi-Fi 4"
+            }
+        }
+        return if (freqMhz >= 4900) "5 GHz (ac/n)" else "2.4 GHz (b/g/n)"
+    }
+
+    private fun parseSecurityProtocol(capabilities: String): String {
+        val c = capabilities.uppercase()
+        val hasWpa3 = c.contains("SAE") || c.contains("WPA3")
+        val hasWpa2 = c.contains("WPA2") || c.contains("RSN")
+        val hasWpa = c.contains("WPA-")
+        val hasEap = c.contains("EAP")
+        val hasWep = c.contains("WEP")
+        val hasOwe = c.contains("OWE")
+
+        val modeSuffix = if (hasEap) " Enterprise" else ""
+        return when {
+            hasWpa3 && hasWpa2 -> "WPA2 / WPA3$modeSuffix"
+            hasWpa3 -> "WPA3-SAE$modeSuffix"
+            hasWpa2 && hasWpa -> "WPA / WPA2$modeSuffix"
+            hasWpa2 -> "WPA2-PSK$modeSuffix"
+            hasWpa -> "WPA-PSK$modeSuffix"
+            hasOwe -> "OWE (Enhanced Open)"
+            hasWep -> "WEP (Weak)"
+            else -> "Open"
+        }
+    }
+
+    private fun estimateWifiDistanceMeters(rssiDbm: Int, freqMhz: Int): Double {
+        val safeFreq = freqMhz.coerceAtLeast(2400).toDouble()
+        val exp = (27.55 - (20.0 * log10(safeFreq)) + abs(rssiDbm).toDouble()) / 20.0
+        return 10.0.pow(exp).coerceIn(0.3, 180.0)
+    }
+
     @Suppress("MissingPermission", "DEPRECATION")
     fun readAllCellularSignals(previousHistoryBySlot: Map<Int, List<Int>>): List<CellularSignalState> {
         val baseTm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
@@ -193,7 +321,6 @@ class SignalRadarEngine(private val context: Context) {
         var isLteOrNr = false
         var found = false
 
-        // ۱- استخراج مستقیم از SignalStrength مخصوص همان سیم کارت
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val strength = tm.signalStrength
@@ -246,7 +373,6 @@ class SignalRadarEngine(private val context: Context) {
             }
         }
 
-        // ۲- تکمیل اطلاعات دکل و تطبیق دقیق با MCC/MNC همان سیم کارت در گوشی های دو سیم کارته
         if (PermissionHelper.hasLocationPermission(context)) {
             runCatching {
                 val ownCells = cachedCellsBySub[cacheKey]
@@ -259,7 +385,6 @@ class SignalRadarEngine(private val context: Context) {
                     emptyList()
                 }
                 val finalPool = matchedByOperator.ifEmpty {
-                    // اگر لیست برای سیم کارت دوم با سیم کارت اول مشترک بود، بر اساس ترتیب اسلات جدا می شود
                     val registeredList = candidatePool.filter { it.isRegistered }
                     if (registeredList.size >= 2 && simSlot in 1..registeredList.size) {
                         listOf(registeredList[simSlot - 1])
