@@ -22,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -57,6 +59,8 @@ import com.bitradar.app.ui.theme.GlassCard
 import com.bitradar.app.ui.theme.GlassChip
 import com.bitradar.app.ui.theme.GlassSectionTitle
 import com.bitradar.app.ui.theme.LocalGlassPalette
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -79,6 +83,11 @@ fun SettingsScreen(
     onFloatingOverlayChange: (Boolean) -> Unit,
     floatingSpeedSize: FloatingSpeedSize,
     onFloatingSpeedSizeChange: (FloatingSpeedSize) -> Unit,
+    floatingRightX: Int,
+    onFloatingRightXChange: (Int) -> Unit,
+    floatingTopY: Int,
+    onFloatingTopYChange: (Int) -> Unit,
+    onResetFloatingPos: () -> Unit,
     hasOverlayPerm: Boolean,
     onOpenOverlayPerm: () -> Unit,
     refreshInterval: RefreshInterval,
@@ -89,6 +98,8 @@ fun SettingsScreen(
     onWidgetShowManualChange: (Boolean) -> Unit,
     vpnSmartFilter: Boolean,
     onVpnSmartFilterChange: (Boolean) -> Unit,
+    vpnWifiDivisor: Float,
+    onVpnWifiDivisorChange: (Float) -> Unit,
     liveNotification: Boolean,
     onLiveNotificationChange: (Boolean) -> Unit,
     alarmConfig: AlarmConfig,
@@ -138,7 +149,7 @@ fun SettingsScreen(
             )
         }
 
-        // 1- ظاهر، دو سبک تم شیشه ای و زبان
+        // 1- ظاهر، دو سبک تم شیشه ای (شیشه ای شفاف و دارک شیشه ای) و زبان
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -219,7 +230,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3- نوار سرعت بالای صفحه، اندازه فونت، رنگ و بازه بروزرسانی
+        // 3- نوار سرعت بالای صفحه، اهرم جابه جایی دقیق، اندازه فونت و رنگ
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -251,11 +262,11 @@ fun SettingsScreen(
                 }
 
                 SettingSwitchRow(
-                    title = if (isFa) "نوار سرعت شناور رنگی روی بالای صفحه" else "Floating Colored Speed Bar on Top",
+                    title = if (isFa) "نوار سرعت شناور رنگی (کنار ساعت)" else "Floating Colored Speed Bar (Near Clock)",
                     subtitle = if (isFa) {
-                        "با فونت درشت و رنگ دلخواه روی همه برنامه‌ها نمایش داده می‌شود و با انگشت قابل جابه‌جایی است"
+                        "در کنار ساعت ظاهر می‌شود و هم با انگشت و هم با اهرم‌های زیر با دقت میلی‌متری جابه‌جا می‌شود"
                     } else {
-                        "Shows large colored live speed over all apps; drag with finger to reposition"
+                        "Appears next to clock; move with finger or fine-tune with sliders below"
                     },
                     checked = floatingOverlayEnabled,
                     onCheckedChange = { checked ->
@@ -274,6 +285,94 @@ fun SettingsScreen(
                         isPrimary = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                // اهرم های تنظیم دقیق مکان نوار سرعت شناور (تا هرگز زیر دوربین گیر نکند)
+                if (floatingOverlayEnabled && hasOverlayPerm) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(p.glassSurface)
+                            .border(1.dp, p.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GlassChip(
+                                text = if (isFa) "کنار ساعت (پیش‌فرض)" else "Next to Clock",
+                                selected = false,
+                                onClick = onResetFloatingPos,
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassChip(
+                                text = if (isFa) "کمی پایین‌تر از ساعت" else "Below Clock",
+                                selected = false,
+                                onClick = {
+                                    onFloatingRightXChange(160)
+                                    onFloatingTopYChange(88)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isFa) "جابه‌جایی افقی (فاصله از راست)" else "Horizontal Offset (From Right)",
+                                color = p.textSecondary,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "\u200E$floatingRightX px",
+                                color = p.primary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = floatingRightX.toFloat(),
+                            onValueChange = { onFloatingRightXChange(it.roundToInt()) },
+                            valueRange = 0f..900f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = p.primary,
+                                activeTrackColor = p.primary,
+                                inactiveTrackColor = p.glassSurfaceStrong
+                            )
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isFa) "جابه‌جایی عمودی (فاصله از بالا)" else "Vertical Offset (From Top)",
+                                color = p.textSecondary,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "\u200E$floatingTopY px",
+                                color = p.primary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Slider(
+                            value = floatingTopY.toFloat(),
+                            onValueChange = { onFloatingTopYChange(it.roundToInt()) },
+                            valueRange = 0f..450f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = p.primary,
+                                activeTrackColor = p.primary,
+                                inactiveTrackColor = p.glassSurfaceStrong
+                            )
+                        )
+                    }
                 }
 
                 Text(
@@ -401,7 +500,7 @@ fun SettingsScreen(
             }
         }
 
-        // 5- موتور فیلترشکن و اعلان زنده
+        // 5- موتور فیلترشکن، ضریب کالیبراسیون و اعلان زنده
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.engineSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -411,6 +510,28 @@ fun SettingsScreen(
                     checked = vpnSmartFilter,
                     onCheckedChange = onVpnSmartFilterChange
                 )
+
+                if (vpnSmartFilter) {
+                    Text(
+                        text = if (isFa) "ضریب حذف دوبارشماری فیلترشکن روی وای‌فای (پیش‌فرض: 2x)" else "VPN Wi-Fi Deduplication Factor (Default: 2x)",
+                        color = p.textSecondary,
+                        fontSize = 11.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x", 2.5f to "2.5x", 3.0f to "3x").forEach { (div, lbl) ->
+                            GlassChip(
+                                text = lbl,
+                                selected = abs(vpnWifiDivisor - div) < 0.05f,
+                                onClick = { onVpnWifiDivisorChange(div) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
                 SettingSwitchRow(
                     title = strings.liveNotifLabel,
                     subtitle = strings.liveNotifDesc,
@@ -639,25 +760,25 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "1- تب هسته و نمودار دوزنگ" to "آمار واقعی دانلود، آپلود و مجموع وای‌فای و دیتای سیم‌کارت را مستقیم از هسته اندروید در بازه‌های ساعتی، 24 ساعته، هفتگی و ماهانه نشان می‌دهد. روی نمودار پایین صفحه، رنگ بنفش نشان‌دهنده دانلود و رنگ سبز نشان‌دهنده آپلود است؛ با گذاشتن یا کشیدن انگشت روی هر میله، جزئیات دقیق آن ساعت یا روز ثابت می‌ماند.",
-            "2- فیلتر هوشمند فیلترشکن (مانند V2RayNG)" to "بیت‌رادار ترافیک تکراری تونل‌های مجازی را حذف می‌کند تا سرعت و مصرف واقعی ثبت شود.",
-            "3- تب شمارنده (شمارنده دستی قابل ریست)" to "کاملاً مستقل از آمار هسته است. هر زمان می‌توانید وای‌فای، دیتا یا هر دو را صفر کنید و مصرف دقیق بازه دلخواهتان را بسنجید.",
-            "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را به تفکیک وای‌فای و دیتا نمایش می‌دهد.",
-            "5- تب تست سرعت، پینگ و جیتر" to "تست فقط دانلود، فقط آپلود یا هر دو با حجم‌های 10، 50، 100 و 200 مگابایت، حالت تک‌کانکشنه یا چندکانکشنه (4 و 8) روی سرورهای ایران و خارج و همچنین پینگ و جیتر آی‌پی دلخواه (مثل 8.8.8.8).",
-            "6- تب رادار وای‌فای و آنتن موبایل" to "در بخش وای‌فای با روشن کردن بوق رادار صوتی، با نزدیک شدن به مودم صدای بوق بلندتر و تندتر می‌شود. در بخش آنتن موبایل نیز شاخص‌های RSRP، RSRQ، SINR، RSSI، CQI، ASU و مشخصات دکل مخابراتی نمایش داده می‌شود.",
-            "7- سرعت‌سنج درشت کنار ساعت، نوار شناور و ویجت" to "برای درشت‌ترین حالت کنار ساعت (مثل فابریک گوشی)، گزینه «مجموع (درشت مثل فابریک)» یا «فقط دانلود» را انتخاب کنید. همچنین می‌توانید اندازه فونت و رنگ نوار سرعت شناور را در تنظیمات تغییر داده و با انگشت آن را در بالای صفحه جابه‌جا کنید.",
-            "8- امنیت و حریم خصوصی" to "بیت‌رادار صددرصد آفلاین و امن است و هیچ اطلاعاتی به هیچ سروری ارسال نمی‌کند."
+            "1- تب هسته، نبض زنده و نمودار رأس ساعت" to "مصرف واقعی دانلود و آپلود را از ساعت 00:00 بامداد به وقت گوشی و با آپدیت زنده نمایش می‌دهد. در کارت سرعت لحظه‌ای، نمودار نبض زنده با رنگ سبز برای دانلود و نارنجی برای آپلود فعال است. روی نمودار میله‌ای، لمس مستقیم هر میله جزئیات دانلود (بنفش)، آپلود (سبز) و مجموع آن ساعت یا روز را ثابت نگه می‌دارد.",
+            "2- فیلتر هوشمند فیلترشکن (V2RayNG)" to "ترافیک تکراری تونل فیلترشکن را حذف می‌کند و در تنظیمات نیز می‌توانید ضریب کالیبراسیون وای‌فای را در صورت نیاز بین 1x تا 3x دقیق تنظیم کنید.",
+            "3- تب شمارنده دستی قابل ریست" to "کاملاً مجزا از آمار هسته است و با خاموش و روشن شدن گوشی صفر نمی‌شود.",
+            "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را در بازه امروز، ساعتی، 24 ساعته، هفتگی و ماهانه نمایش می‌دهد.",
+            "5- تب تست سرعت با درجه آنالوگ و سرور خودکار" to "دارای درجه آنالوگ عقربه‌ای وسط صفحه، پینگ و جیتر واقعی حتی هنگام روشن بودن فیلترشکن (عبور واقعی از داخل تونل فیلترشکن) و دو دکمه اتوماتیک برای انتخاب نزدیک‌ترین سرور داخل ایران یا خارج از ایران.",
+            "6- تب رادار وای‌فای و آنتن دو سیم‌کارت" to "رادار صوتی وای‌فای با بوق متناسب با قدرت سیگنال و نمایش جداگانه مشخصات مهندسی آنتن هر دو سیم‌کارت (RSRP، RSRQ، SINR، باند فرکانسی و اطلاعات دکل).",
+            "7- نوار سرعت کنار ساعت، اهرم جابه‌جایی و ویجت" to "نوار سرعت رنگی به صورت پیش‌فرض کنار ساعت قرار می‌گیرد و هم با انگشت و هم با اهرم‌های افقی و عمودی در تنظیمات قابل جابه‌جایی است.",
+            "8- امنیت و حریم خصوصی" to "تمامی آمارها صددرصد روی حافظه داخلی گوشی باقی می‌مانند و هیچ داده‌ای به بیرون ارسال نمی‌شود."
         )
     } else {
         listOf(
-            "1. Core Tab & Dual-Color Chart" to "Queries real Wi-Fi & Mobile Download/Upload stats directly from the Android kernel across Hourly, 24h, Weekly, and Monthly windows. On the chart, Purple = Download and Green = Upload; tap or drag any bar to lock details.",
-            "2. Smart VPN Deduplication (e.g. V2RayNG)" to "Eliminates VPN double-counting and false speeds.",
-            "3. Counter Tab (Independent Resettable Counter)" to "Completely separate from Core stats. Reset Wi-Fi, Mobile, or All anytime; persists across reboots.",
-            "4. Apps Tab" to "Displays per-app Download and Upload usage separately for Wi-Fi and Mobile.",
-            "5. Speed, Ping & Jitter Tab" to "Supports Download Only, Upload Only, or Both with 10/50/100/200 MB sizes, 1/4/8 connections, Iran & Global servers, and custom IP/DNS ping.",
-            "6. Wi-Fi Audio Radar & Mobile Signal Tab" to "Walk around with Wi-Fi Audio Sonar Beep enabled. Mobile Signal shows RSRP, RSRQ, SINR, RSSI, CQI, ASU, and Tower info.",
-            "7. Factory-Size Status Bar Icon, Floating Bar & Widget" to "Choose 'Total (Factory Size)' or 'Download Only' for the largest status bar icon next to the clock, and customize the floating colored bar font size and position.",
-            "8. Privacy & Security" to "All statistics stay strictly offline on your device. Zero tracking."
+            "1. Core Tab, Live ECG Pulse & Local-Hour Chart" to "Tracks live usage aligned to your phone's 00:00 local midnight. Features a live ECG pulse graph (Green = Download, Orange = Upload) and direct-touch dual-color bar chart.",
+            "2. Smart VPN Deduplication (V2RayNG)" to "Eliminates VPN tunnel double-counting, with an optional fine-tune factor (1x-3x) in Settings.",
+            "3. Independent Resettable Counter" to "Completely separate from Core stats and persists across reboots.",
+            "4. Per-App Usage Tab" to "Displays Download and Upload traffic for each app across Today, Hourly, 24h, Weekly, and Monthly windows.",
+            "5. Analog Speed Test & Auto Nearest Server" to "Includes a center analog speedometer dial, real end-to-end ping/jitter even over VPN tunnels, and Auto Nearest Iran / Global server selection.",
+            "6. Wi-Fi Audio Sonar & Dual-SIM Antenna Radar" to "Audio sonar beeper for Wi-Fi plus separate Dual-SIM antenna and tower engineering metrics.",
+            "7. Clock-Side Speed Bar, Position Sliders & Widget" to "Appears next to the clock by default and can be positioned precisely via finger drag or horizontal/vertical sliders in Settings.",
+            "8. Privacy & Security" to "100% offline local storage with zero tracking."
         )
     }
 
