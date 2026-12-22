@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -30,18 +31,48 @@ import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
+
+private data class ClientGeoInfo(
+    val isp: String,
+    val city: String,
+    val country: String,
+    val lat: Double?,
+    val lon: Double?,
+    val cfColo: String?
+)
+
+private data class ColoLocation(
+    val cityFa: String,
+    val cityEn: String,
+    val countryFa: String,
+    val countryEn: String,
+    val lat: Double,
+    val lon: Double
+)
 
 class SpeedTestEngine {
 
     private val cancelled = AtomicBoolean(false)
 
     val servers: List<TestServer> = listOf(
-        // سرورهای داخلی ایران
+        // سرورهای داخلی ایران با مختصات دقیق دیتاسنتر
         TestServer(
             id = "ir_arvan",
             nameFa = "ایران - ابر آروان",
             nameEn = "Iran - ArvanCloud",
+            countryFa = "ایران",
+            countryEn = "Iran",
+            cityFa = "تهران",
+            cityEn = "Tehran",
+            lat = 35.6892,
+            lon = 51.3890,
             isIran = true,
             pingHost = "mirror.arvancloud.ir",
             pingPort = 443,
@@ -52,6 +83,12 @@ class SpeedTestEngine {
             id = "ir_shatel",
             nameFa = "ایران - شاتل",
             nameEn = "Iran - Shatel",
+            countryFa = "ایران",
+            countryEn = "Iran",
+            cityFa = "تهران",
+            cityEn = "Tehran",
+            lat = 35.7219,
+            lon = 51.3347,
             isIran = true,
             pingHost = "mirror.shatel.ir",
             pingPort = 443,
@@ -62,6 +99,12 @@ class SpeedTestEngine {
             id = "ir_hostiran",
             nameFa = "ایران - هاست ایران",
             nameEn = "Iran - HostIran",
+            countryFa = "ایران",
+            countryEn = "Iran",
+            cityFa = "تهران",
+            cityEn = "Tehran",
+            lat = 35.7010,
+            lon = 51.4010,
             isIran = true,
             pingHost = "mirror.hostiran.ir",
             pingPort = 443,
@@ -72,17 +115,29 @@ class SpeedTestEngine {
             id = "ir_ubuntu",
             nameFa = "ایران - دیتاسنتر تهران",
             nameEn = "Iran - Tehran Mirror",
+            countryFa = "ایران",
+            countryEn = "Iran",
+            cityFa = "تهران",
+            cityEn = "Tehran",
+            lat = 35.6961,
+            lon = 51.4231,
             isIran = true,
             pingHost = "ir.archive.ubuntu.com",
             pingPort = 443,
             downloadUrl = "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
-        // سرورهای خارجی متنوع در اروپا، آمریکا، آسیا و شبکه جهانی
+        // سرورهای خارجی با مختصات دقیق
         TestServer(
             id = "cf_global",
             nameFa = "خارج - کلودفلر جهانی",
             nameEn = "Global - Cloudflare Edge",
+            countryFa = "شبکه جهانی کلودفلر",
+            countryEn = "Cloudflare Edge",
+            cityFa = "نزدیک‌ترین نود",
+            cityEn = "Nearest POP",
+            lat = 50.1109,
+            lon = 8.6821,
             isIran = false,
             pingHost = "speed.cloudflare.com",
             pingPort = 443,
@@ -93,6 +148,12 @@ class SpeedTestEngine {
             id = "de_hetzner",
             nameFa = "آلمان - فالکنشتاین",
             nameEn = "Germany - Falkenstein",
+            countryFa = "آلمان",
+            countryEn = "Germany",
+            cityFa = "فالکنشتاین",
+            cityEn = "Falkenstein",
+            lat = 50.4779,
+            lon = 12.3713,
             isIran = false,
             pingHost = "fsn1-speed.hetzner.com",
             pingPort = 443,
@@ -103,6 +164,12 @@ class SpeedTestEngine {
             id = "de_nbg",
             nameFa = "آلمان - نورنبرگ",
             nameEn = "Germany - Nuremberg",
+            countryFa = "آلمان",
+            countryEn = "Germany",
+            cityFa = "نورنبرگ",
+            cityEn = "Nuremberg",
+            lat = 49.4521,
+            lon = 11.0767,
             isIran = false,
             pingHost = "nbg1-speed.hetzner.com",
             pingPort = 443,
@@ -113,6 +180,12 @@ class SpeedTestEngine {
             id = "fi_hetzner",
             nameFa = "فنلاند - هلسینکی",
             nameEn = "Finland - Helsinki",
+            countryFa = "فنلاند",
+            countryEn = "Finland",
+            cityFa = "هلسینکی",
+            cityEn = "Helsinki",
+            lat = 60.1699,
+            lon = 24.9384,
             isIran = false,
             pingHost = "hel1-speed.hetzner.com",
             pingPort = 443,
@@ -123,6 +196,12 @@ class SpeedTestEngine {
             id = "us_hetzner",
             nameFa = "آمریکا - اشبرن",
             nameEn = "USA - Ashburn",
+            countryFa = "آمریکا",
+            countryEn = "United States",
+            cityFa = "اشبرن",
+            cityEn = "Ashburn",
+            lat = 39.0438,
+            lon = -77.4874,
             isIran = false,
             pingHost = "ash-speed.hetzner.com",
             pingPort = 443,
@@ -133,12 +212,47 @@ class SpeedTestEngine {
             id = "sg_hetzner",
             nameFa = "سنگاپور - آسیا",
             nameEn = "Singapore - Asia",
+            countryFa = "سنگاپور",
+            countryEn = "Singapore",
+            cityFa = "سنگاپور",
+            cityEn = "Singapore",
+            lat = 1.3521,
+            lon = 103.8198,
             isIran = false,
             pingHost = "sin-speed.hetzner.com",
             pingPort = 443,
             downloadUrl = "https://sin-speed.hetzner.com/100MB.bin",
             uploadUrl = "https://speed.cloudflare.com/__up"
         )
+    )
+
+    private val cfColoMap: Map<String, ColoLocation> = mapOf(
+        "FRA" to ColoLocation("فرانکفورت", "Frankfurt", "آلمان", "Germany", 50.1109, 8.6821),
+        "AMS" to ColoLocation("آمستردام", "Amsterdam", "هلند", "Netherlands", 52.3676, 4.9041),
+        "DXB" to ColoLocation("دبی", "Dubai", "امارات", "UAE", 25.2048, 55.2708),
+        "IST" to ColoLocation("استانبول", "Istanbul", "ترکیه", "Turkey", 41.0082, 28.9784),
+        "DOH" to ColoLocation("دوحه", "Doha", "قطر", "Qatar", 25.2854, 51.5310),
+        "MCT" to ColoLocation("مسقط", "Muscat", "عمان", "Oman", 23.5880, 58.3829),
+        "BAH" to ColoLocation("منامه", "Manama", "بحرین", "Bahrain", 26.2285, 50.5860),
+        "KWI" to ColoLocation("کویت", "Kuwait City", "کویت", "Kuwait", 29.3759, 47.9774),
+        "LHR" to ColoLocation("لندن", "London", "انگلستان", "United Kingdom", 51.5074, -0.1278),
+        "CDG" to ColoLocation("پاریس", "Paris", "فرانسه", "France", 48.8566, 2.3522),
+        "VIE" to ColoLocation("وین", "Vienna", "اتریش", "Austria", 48.2082, 16.3738),
+        "ZRH" to ColoLocation("زوریخ", "Zurich", "سوئیس", "Switzerland", 47.3769, 8.5417),
+        "MXP" to ColoLocation("میلان", "Milan", "ایتالیا", "Italy", 45.4642, 9.1900),
+        "SOF" to ColoLocation("صوفیه", "Sofia", "بلغارستان", "Bulgaria", 42.6977, 23.3219),
+        "HEL" to ColoLocation("هلسینکی", "Helsinki", "فنلاند", "Finland", 60.1699, 24.9384),
+        "ARN" to ColoLocation("استکهلم", "Stockholm", "سوئد", "Sweden", 59.3293, 18.0686),
+        "WAW" to ColoLocation("ورشو", "Warsaw", "لهستان", "Poland", 52.2297, 21.0122),
+        "SIN" to ColoLocation("سنگاپور", "Singapore", "سنگاپور", "Singapore", 1.3521, 103.8198),
+        "IAD" to ColoLocation("اشبرن", "Ashburn", "آمریکا", "United States", 39.0438, -77.4874),
+        "EWR" to ColoLocation("نیویورک", "Newark", "آمریکا", "United States", 40.7357, -74.1724),
+        "LAX" to ColoLocation("لس‌آنجلس", "Los Angeles", "آمریکا", "United States", 34.0522, -118.2437),
+        "TBS" to ColoLocation("تفلیس", "Tbilisi", "گرجستان", "Georgia", 41.7151, 44.8271),
+        "EVN" to ColoLocation("ایروان", "Yerevan", "ارمنستان", "Armenia", 40.1872, 44.5152),
+        "GYD" to ColoLocation("باکو", "Baku", "آذربایجان", "Azerbaijan", 40.4093, 49.8671),
+        "BOM" to ColoLocation("بمبئی", "Mumbai", "هند", "India", 19.0760, 72.8777),
+        "NRT" to ColoLocation("توکیو", "Tokyo", "ژاپن", "Japan", 35.6762, 139.6503)
     )
 
     fun cancel() {
@@ -215,32 +329,24 @@ class SpeedTestEngine {
 
         var currentState = SpeedTestState(
             isRunning = true,
-            stageLabel = if (isFa) "در حال آماده‌سازی تست..." else "Preparing speed test...",
+            stageLabel = if (isFa) "شناسایی ISP و یافتن بهترین سرور..." else "Detecting ISP & best server...",
             progress = 0.03f,
             isVpnActive = isVpnActive
         )
         onUpdate(currentState)
 
         try {
-            // انتخاب خودکار نزدیک ترین سرور در حالت Auto Iran یا Auto Global
-            val server: TestServer = when (config.serverId) {
-                AUTO_IRAN_ID -> {
-                    currentState = currentState.copy(
-                        stageLabel = if (isFa) "در حال یافتن نزدیک‌ترین سرور داخل ایران..." else "Finding nearest Iran server...",
-                        progress = 0.06f
-                    )
-                    onUpdate(currentState)
-                    findNearestServer(servers.filter { it.isIran }, isVpnActive)
+            // استعلام موازی موقعیت جغرافیایی ISP کاربر همزمان با انتخاب نزدیک ترین سرور
+            val (clientGeo, server) = coroutineScope {
+                val geoJob = async(Dispatchers.IO) { fetchClientGeoInfo() }
+                val srvJob = async(Dispatchers.IO) {
+                    when (config.serverId) {
+                        AUTO_IRAN_ID -> findNearestServer(servers.filter { it.isIran }, isVpnActive)
+                        AUTO_GLOBAL_ID -> findNearestServer(servers.filter { !it.isIran }, isVpnActive)
+                        else -> servers.find { it.id == config.serverId } ?: servers.first()
+                    }
                 }
-                AUTO_GLOBAL_ID -> {
-                    currentState = currentState.copy(
-                        stageLabel = if (isFa) "در حال یافتن نزدیک‌ترین سرور خارج از ایران..." else "Finding nearest Global server...",
-                        progress = 0.06f
-                    )
-                    onUpdate(currentState)
-                    findNearestServer(servers.filter { !it.isIran }, isVpnActive)
-                }
-                else -> servers.find { it.id == config.serverId } ?: servers.first()
+                Pair(geoJob.await(), srvJob.await())
             }
 
             if (cancelled.get()) {
@@ -248,11 +354,50 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            val srvName = if (isFa) server.nameFa else server.nameEn
+            // تشخیص دقیق شهر و کشور سرور کلودفلر بر اساس کد فرودگاهی POP
+            var srvName = if (isFa) server.nameFa else server.nameEn
+            var srvCountry = if (isFa) server.countryFa else server.countryEn
+            var srvCity = if (isFa) server.cityFa else server.cityEn
+            var srvLat = server.lat
+            var srvLon = server.lon
+
+            if (server.id == "cf_global") {
+                val colo = clientGeo?.cfColo
+                val mapped = if (colo != null) cfColoMap[colo.uppercase()] else null
+                if (mapped != null) {
+                    srvCountry = if (isFa) mapped.countryFa else mapped.countryEn
+                    srvCity = if (isFa) mapped.cityFa else mapped.cityEn
+                    srvName = if (isFa) "کلودفلر ($srvCity - $colo)" else "Cloudflare ($srvCity - $colo)"
+                    srvLat = mapped.lat
+                    srvLon = mapped.lon
+                } else if (!colo.isNullOrBlank()) {
+                    srvName = if (isFa) "کلودفلر (نود $colo)" else "Cloudflare ($colo)"
+                }
+            }
+
+            val distanceKm = if (clientGeo?.lat != null && clientGeo.lon != null) {
+                haversineKm(clientGeo.lat, clientGeo.lon, srvLat, srvLon)
+            } else {
+                null
+            }
+
+            val userLocStr = buildString {
+                if (!clientGeo?.city.isNullOrBlank()) append(clientGeo!!.city)
+                if (!clientGeo?.country.isNullOrBlank()) {
+                    if (isNotEmpty()) append("، ")
+                    append(clientGeo!!.country)
+                }
+            }
+
             currentState = currentState.copy(
                 activeServerName = srvName,
+                serverCountry = srvCountry,
+                serverCity = srvCity,
+                userIsp = clientGeo?.isp ?: "",
+                userLocation = userLocStr,
+                distanceKm = distanceKm,
                 stageLabel = if (isFa) "پینگ واقعی سرور: $srvName..." else "Measuring real ping: $srvName...",
-                progress = 0.10f
+                progress = 0.12f
             )
             onUpdate(currentState)
 
@@ -265,7 +410,7 @@ class SpeedTestEngine {
                     pingMs = p,
                     jitterMs = j,
                     packetLossPercent = l,
-                    progress = 0.10f + (idx / 6f) * 0.10f
+                    progress = 0.12f + (idx / 6f) * 0.10f
                 )
                 onUpdate(currentState)
             }
@@ -297,9 +442,9 @@ class SpeedTestEngine {
                     connections = connCount
                 ) { fraction, liveBps ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
-                        0.20f + fraction * 0.40f
+                        0.22f + fraction * 0.39f
                     } else {
-                        0.20f + fraction * 0.80f
+                        0.22f + fraction * 0.78f
                     }
                     currentState = currentState.copy(
                         progress = overall.coerceIn(0f, 1f),
@@ -329,9 +474,9 @@ class SpeedTestEngine {
                     connections = connCount
                 ) { fraction, liveBps ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
-                        0.60f + fraction * 0.40f
+                        0.61f + fraction * 0.39f
                     } else {
-                        0.20f + fraction * 0.80f
+                        0.22f + fraction * 0.78f
                     }
                     currentState = currentState.copy(
                         progress = overall.coerceIn(0f, 1f),
@@ -363,9 +508,70 @@ class SpeedTestEngine {
         }
     }
 
-    /**
-     * سنجش همزمان پینگ واقعی تمام سرورهای گروه و انتخاب نزدیک ترین و سریع ترین سرور
-     */
+    private fun fetchClientGeoInfo(): ClientGeoInfo? {
+        // ۱- استعلام سریع از کلودفلر متا (هم ISP، هم مختصات و هم کد نود کلودفلر را یکجا می دهد)
+        val cfMeta = runCatching {
+            val jsonStr = httpsGetText("https://speed.cloudflare.com/meta", 3500) ?: return@runCatching null
+            val obj = JSONObject(jsonStr)
+            val isp = obj.optString("asOrganization", "")
+            val city = obj.optString("city", "")
+            val country = obj.optString("country", "")
+            val lat = obj.optString("latitude", "").toDoubleOrNull()
+            val lon = obj.optString("longitude", "").toDoubleOrNull()
+            val colo = obj.optString("colo", "").ifBlank { null }
+            if (isp.isNotBlank() || lat != null) {
+                ClientGeoInfo(isp = isp, city = city, country = country, lat = lat, lon = lon, cfColo = colo)
+            } else null
+        }.getOrNull()
+        if (cfMeta != null && cfMeta.lat != null && cfMeta.lon != null) {
+            return cfMeta
+        }
+
+        // ۲- پشتیبان ipwho.is برای مختصات و نام ISP
+        val ipWho = runCatching {
+            val jsonStr = httpsGetText("https://ipwho.is/", 3500) ?: return@runCatching null
+            val obj = JSONObject(jsonStr)
+            if (!obj.optBoolean("success", true)) return@runCatching null
+            val connObj = obj.optJSONObject("connection")
+            val isp = connObj?.optString("isp", "")?.ifBlank { connObj.optString("org", "") } ?: ""
+            val city = obj.optString("city", "")
+            val country = obj.optString("country", "")
+            val lat = if (obj.has("latitude")) obj.optDouble("latitude") else null
+            val lon = if (obj.has("longitude")) obj.optDouble("longitude") else null
+            ClientGeoInfo(isp = isp, city = city, country = country, lat = lat, lon = lon, cfColo = cfMeta?.cfColo)
+        }.getOrNull()
+
+        return ipWho ?: cfMeta
+    }
+
+    private fun httpsGetText(urlStr: String, timeoutMs: Int): String? {
+        var conn: HttpsURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpsURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "BitRadar/1.2")
+            }
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Int {
+        val earthRadiusKm = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2.0).pow(2.0) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2.0).pow(2.0)
+        val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return (earthRadiusKm * c).roundToInt().coerceAtLeast(1)
+    }
+
     private suspend fun findNearestServer(
         candidates: List<TestServer>,
         isVpnActive: Boolean
@@ -396,10 +602,6 @@ class SpeedTestEngine {
         return null
     }
 
-    /**
-     * اندازه گیری پینگ و جیتر واقعی لایه برنامه (مصون از پینگ کاذب 2 میلی ثانیه ای فیلترشکن V2RayNG)
-     * با استفاده از درخواست HEAD روی نشست TLS باز (دقیقاً 1 رفت و برگشت واقعی تا سرور مقصد)
-     */
     private suspend fun measureRealPingAndJitter(
         host: String,
         probes: Int,
@@ -409,7 +611,6 @@ class SpeedTestEngine {
         val samples = mutableListOf<Double>()
         var failures = 0
 
-        // روش ۱: نشست رمزنگاری شده TLS (پورت 443) — برای تمام سرورها و 8.8.8.8 و 1.1.1.1 و 9.9.9.9
         var sslSocket = openWarmTlsSocket(host, 443, 2500)
         if (sslSocket != null) {
             try {
@@ -441,7 +642,6 @@ class SpeedTestEngine {
             failures = 0
         }
 
-        // روش ۲: درخواست واقعی DNS بدون کش (پورت 53) برای آی پی های DNS مثل 4.2.2.4 و 178.22.122.100
         val dnsTest = probeDnsTcpOrUdp(host, 2200)
         if (dnsTest != null) {
             samples.add(dnsTest)
@@ -460,7 +660,6 @@ class SpeedTestEngine {
             return Triple(samples.average(), computeJitter(samples), (failures * 100.0) / total.toDouble())
         }
 
-        // روش ۳: درخواست HTTP روی پورت 80
         var plainSocket = openPlainSocket(host, 80, 2200)
         if (plainSocket != null) {
             try {
@@ -492,7 +691,6 @@ class SpeedTestEngine {
             failures = 0
         }
 
-        // روش پشتیبان فقط وقتی فیلترشکن خاموش است (اتصال مستقیم)
         if (!isVpnActive) {
             for (i in 1..probes) {
                 if (cancelled.get()) break
@@ -582,12 +780,10 @@ class SpeedTestEngine {
             out.write(req)
             out.flush()
 
-            // خواندن اولین بایت پاسخ واقعی سرور مقصد
             val firstByte = input.read()
             if (firstByte == -1) return null
             val endNs = System.nanoTime()
 
-            // تخلیه بقیه هدرهای پاسخ تا پایان خط خالی
             var state = if (firstByte == '\r'.code) 1 else 0
             var readLimit = 4096
             while (readLimit-- > 0) {
@@ -607,12 +803,8 @@ class SpeedTestEngine {
         }.getOrNull()
     }
 
-    /**
-     * ارسال بسته واقعی DNS با نام تصادفی (برای دور زدن کش محلی فیلترشکن) روی TCP یا UDP پورت 53
-     */
     private fun probeDnsTcpOrUdp(host: String, timeoutMs: Int): Double? {
         val query = buildRandomDnsQuery()
-        // اول DNS روی TCP (مصون از کش محلی UDP)
         val tcpResult = runCatching {
             Socket().use { s ->
                 s.soTimeout = timeoutMs
@@ -632,7 +824,6 @@ class SpeedTestEngine {
         }.getOrNull()
         if (tcpResult != null) return tcpResult
 
-        // پشتیبان UDP پورت 53
         return runCatching {
             DatagramSocket().use { ds ->
                 ds.soTimeout = timeoutMs
@@ -654,10 +845,8 @@ class SpeedTestEngine {
         val txId = Random.nextInt(1, 65535)
         baos.write((txId shr 8) and 0xFF)
         baos.write(txId and 0xFF)
-        // Flags: standard query with recursion desired (0x0100)
         baos.write(0x01)
         baos.write(0x00)
-        // QDCOUNT = 1, ANCOUNT = 0, NSCOUNT = 0, ARCOUNT = 0
         baos.write(0x00); baos.write(0x01)
         baos.write(0x00); baos.write(0x00)
         baos.write(0x00); baos.write(0x00)
@@ -669,9 +858,9 @@ class SpeedTestEngine {
             baos.write(bytes.size)
             baos.write(bytes)
         }
-        baos.write(0x00) // پایان نام دامنه
-        baos.write(0x00); baos.write(0x01) // QTYPE = A
-        baos.write(0x00); baos.write(0x01) // QCLASS = IN
+        baos.write(0x00)
+        baos.write(0x00); baos.write(0x01)
+        baos.write(0x00); baos.write(0x01)
         return baos.toByteArray()
     }
 
@@ -766,7 +955,7 @@ class SpeedTestEngine {
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/1.1")
+                    setRequestProperty("User-Agent", "BitRadar/1.2")
                 }
                 if (conn.responseCode !in 200..299) {
                     if (activeUrl != fallbackUrl) {
@@ -858,7 +1047,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/1.1")
+                    setRequestProperty("User-Agent", "BitRadar/1.2")
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
