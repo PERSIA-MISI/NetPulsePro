@@ -1,7 +1,6 @@
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
-import android.graphics.RectF as AndroidRectF
 import android.graphics.Typeface as AndroidTypeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -168,8 +167,7 @@ fun CoreMonitorScreen(
             }
         }
 
-        // کارت سرعت لحظه ای و گراف ضربانی با محورهای X/Y و نمایش عدد پیک
-        LiveSpeedAndPulseCard(
+        LiveSpeedPulseCard(
             strings = strings,
             lang = lang,
             speedUnit = speedUnit,
@@ -330,8 +328,8 @@ fun ManualCounterScreen(
             }
         )
 
-        // گراف ضربانی زنده با محورهای X/Y و نمایش عدد پیک در بخش شمارنده دستی
-        LiveSpeedAndPulseCard(
+        // کارت سرعت لحظه ای و گراف ضربانی 60 ثانیه ای در صفحه شمارنده دستی
+        LiveSpeedPulseCard(
             strings = strings,
             lang = lang,
             speedUnit = speedUnit,
@@ -457,7 +455,7 @@ fun ManualCounterScreen(
 }
 
 @Composable
-private fun LiveSpeedAndPulseCard(
+private fun LiveSpeedPulseCard(
     strings: AppStrings,
     lang: AppLanguage,
     speedUnit: DisplayUnit,
@@ -512,7 +510,6 @@ private fun LiveSpeedAndPulseCard(
             EcgLivePulseChart(
                 rxHistory = liveSnapshot.rxHistory,
                 txHistory = liveSnapshot.txHistory,
-                intervalSeconds = liveSnapshot.intervalSeconds,
                 speedUnit = speedUnit,
                 lang = lang,
                 strings = strings
@@ -522,52 +519,76 @@ private fun LiveSpeedAndPulseCard(
 }
 
 /**
- * نمودار ضربانی زنده (شبیه نوار قلب) مجهز به اعداد محور Y (سرعت)، اعداد محور X (زمان) و برچسب عددی روی قله پیک
+ * گراف ضربانی زنده 60 ثانیه ای (1 دقیقه) با محور X (زمان)، محور Y (مقیاس سرعت)
+ * و نمایش برچسب عددی دقیقاً روی نقطه پیک (قله) دانلود و آپلود
  */
 @Composable
 private fun EcgLivePulseChart(
     rxHistory: List<Long>,
     txHistory: List<Long>,
-    intervalSeconds: Int,
     speedUnit: DisplayUnit,
     lang: AppLanguage,
     strings: AppStrings
 ) {
     val p = LocalGlassPalette.current
     val isFa = lang == AppLanguage.FA
-    val rxList = remember(rxHistory) { if (rxHistory.size >= 2) rxHistory else List(24) { 0L } }
-    val txList = remember(txHistory) { if (txHistory.size >= 2) txHistory else List(24) { 0L } }
+    val windowSize = 60
 
-    val rxPeakVal = remember(rxList) { rxList.maxOrNull() ?: 0L }
-    val txPeakVal = remember(txList) { txList.maxOrNull() ?: 0L }
-    val maxPeak = remember(rxPeakVal, txPeakVal) {
-        maxOf(rxPeakVal, txPeakVal, 1024L).toFloat()
+    val rxList = remember(rxHistory) {
+        if (rxHistory.size >= windowSize) {
+            rxHistory.takeLast(windowSize)
+        } else {
+            List(windowSize - rxHistory.size) { 0L } + rxHistory
+        }
+    }
+    val txList = remember(txHistory) {
+        if (txHistory.size >= windowSize) {
+            txHistory.takeLast(windowSize)
+        } else {
+            List(windowSize - txHistory.size) { 0L } + txHistory
+        }
     }
 
-    val axisColor = p.textSecondary.toArgb()
-    val badgeBgDark = if (p.isDark) 0xDD040814.toInt() else 0xEEFFFFFF.toInt()
+    val rxPeakIdx = remember(rxList) { rxList.indices.maxByOrNull { rxList[it] } ?: (windowSize - 1) }
+    val rxPeakVal = rxList[rxPeakIdx]
+    val txPeakIdx = remember(txList) { txList.indices.maxByOrNull { txList[it] } ?: (windowSize - 1) }
+    val txPeakVal = txList[txPeakIdx]
+
+    val scaleMaxBytes = remember(rxPeakVal, txPeakVal) {
+        maxOf(rxPeakVal, txPeakVal, 2048L)
+    }
+
+    val axisColorArgb = p.textSecondary.toArgb()
+    val dlPeakColorArgb = PulseDownloadGreen.toArgb()
+    val ulPeakColorArgb = PulseUploadOrange.toArgb()
+    val nowLabel = if (isFa) "الان" else "Now"
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (p.isDark) Color(0x66020610) else Color(0x88FFFFFF))
-            .border(1.dp, p.glassBorder.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+            .background(if (p.isDark) Color(0x66020610) else Color(0x66FFFFFF))
+            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LegendDot(
-                color = PulseDownloadGreen,
-                label = "↓ ${strings.download} (${if (isFa) "پیک" else "Peak"}: ${shortSpeedLabel(rxPeakVal, speedUnit, lang)})"
-            )
-            LegendDot(
-                color = PulseUploadOrange,
-                label = "↑ ${strings.upload} (${if (isFa) "پیک" else "Peak"}: ${shortSpeedLabel(txPeakVal, speedUnit, lang)})"
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LegendDot(color = PulseDownloadGreen, label = "↓ ${strings.download}")
+                LegendDot(color = PulseUploadOrange, label = "↑ ${strings.upload}")
+            }
+            Text(
+                text = if (isFa) "بازه 60 ثانیه (1 دقیقه)" else "60s Window (1 min)",
+                color = p.textSecondary,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold
             )
         }
 
@@ -575,140 +596,123 @@ private fun EcgLivePulseChart(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(102.dp)
+                    .height(112.dp)
             ) {
-                val leftAxisW = 48.dp.toPx()
+                val leftPad = 52.dp.toPx()
                 val rightPad = 8.dp.toPx()
                 val topPad = 18.dp.toPx()
-                val bottomAxisH = 16.dp.toPx()
+                val bottomPad = 18.dp.toPx()
 
-                val plotLeft = leftAxisW
-                val plotRight = size.width - rightPad
-                val plotW = (plotRight - plotLeft).coerceAtLeast(20f)
-                val plotTop = topPad
-                val plotBottom = size.height - bottomAxisH
-                val plotH = (plotBottom - plotTop).coerceAtLeast(20f)
+                val plotW = (size.width - leftPad - rightPad).coerceAtLeast(40f)
+                val plotH = (size.height - topPad - bottomPad).coerceAtLeast(24f)
+                val plotRight = leftPad + plotW
+                val plotBottom = topPad + plotH
 
                 val axisPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color = axisColor
+                    color = axisColorArgb
                     textSize = 8.5.sp.toPx()
                     typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
                 }
 
-                // خطوط شبکه افقی و اعداد محور Y (بیشینه، میانه، صفر)
-                val yLabels = listOf(
-                    0f to shortSpeedLabel(maxPeak.toLong(), speedUnit, lang),
-                    0.5f to shortSpeedLabel((maxPeak / 2f).toLong(), speedUnit, lang),
+                // خطوط افقی و اعداد محور Y (حداکثر، میانه، صفر)
+                val yTicks = listOf(
+                    0f to formatCompactGraphSpeed(scaleMaxBytes, speedUnit, lang),
+                    0.5f to formatCompactGraphSpeed(scaleMaxBytes / 2L, speedUnit, lang),
                     1f to "0"
                 )
                 axisPaint.textAlign = AndroidPaint.Align.RIGHT
-                for ((frac, lbl) in yLabels) {
-                    val y = plotTop + plotH * frac
+                for ((frac, lbl) in yTicks) {
+                    val y = topPad + plotH * frac
                     drawLine(
-                        color = p.glassBorder.copy(alpha = 0.25f),
-                        start = Offset(plotLeft, y),
+                        color = p.glassBorder.copy(alpha = if (frac == 1f) 0.45f else 0.22f),
+                        start = Offset(leftPad, y),
                         end = Offset(plotRight, y),
-                        strokeWidth = 1f
+                        strokeWidth = if (frac == 1f) 1.3f else 1f
                     )
                     drawContext.canvas.nativeCanvas.drawText(
                         lbl,
-                        plotLeft - 4.dp.toPx(),
+                        leftPad - 5.dp.toPx(),
                         y + 3.dp.toPx(),
                         axisPaint
                     )
                 }
 
-                // خطوط شبکه عمودی و اعداد محور X (زمان بر حسب ثانیه یا دقیقه)
-                val totalSpanSec = ((rxList.size - 1).coerceAtLeast(1) * intervalSeconds.coerceAtLeast(1))
-                val xTicks = 3
-                axisPaint.textAlign = AndroidPaint.Align.CENTER
-                for (t in 0..xTicks) {
-                    val frac = t.toFloat() / xTicks.toFloat()
-                    val x = plotLeft + plotW * frac
-                    drawLine(
-                        color = p.glassBorder.copy(alpha = 0.16f),
-                        start = Offset(x, plotTop),
-                        end = Offset(x, plotBottom),
-                        strokeWidth = 1f
-                    )
-                    val secAgo = ((1f - frac) * totalSpanSec).toInt()
-                    val xLbl = when {
-                        t == xTicks -> if (isFa) "الان" else "Now"
-                        secAgo >= 60 -> "-${secAgo / 60}m"
-                        else -> "-${secAgo}s"
+                // محور عمودی چپ (Y)
+                drawLine(
+                    color = p.glassBorder.copy(alpha = 0.45f),
+                    start = Offset(leftPad, topPad),
+                    end = Offset(leftPad, plotBottom),
+                    strokeWidth = 1.3f
+                )
+
+                // خطوط عمودی و اعداد محور X (از -60s تا الان)
+                val xTicks = listOf(
+                    0f to "-60s",
+                    0.25f to "-45s",
+                    0.50f to "-30s",
+                    0.75f to "-15s",
+                    1f to nowLabel
+                )
+                for ((frac, lbl) in xTicks) {
+                    val x = leftPad + plotW * frac
+                    if (frac > 0f && frac < 1f) {
+                        drawLine(
+                            color = p.glassBorder.copy(alpha = 0.16f),
+                            start = Offset(x, topPad),
+                            end = Offset(x, plotBottom),
+                            strokeWidth = 1f
+                        )
                     }
-                    val drawX = when (t) {
-                        0 -> x + 10.dp.toPx()
-                        xTicks -> x - 10.dp.toPx()
-                        else -> x
+                    axisPaint.textAlign = when {
+                        frac == 0f -> AndroidPaint.Align.LEFT
+                        frac == 1f -> AndroidPaint.Align.RIGHT
+                        else -> AndroidPaint.Align.CENTER
                     }
                     drawContext.canvas.nativeCanvas.drawText(
-                        xLbl,
-                        drawX,
-                        size.height - 2.dp.toPx(),
+                        lbl,
+                        x,
+                        size.height - 3.dp.toPx(),
                         axisPaint
                     )
                 }
 
-                // محورهای اصلی L شکل (X و Y)
-                drawLine(
-                    color = p.textSecondary.copy(alpha = 0.45f),
-                    start = Offset(plotLeft, plotTop),
-                    end = Offset(plotLeft, plotBottom),
-                    strokeWidth = 1.2.dp.toPx()
-                )
-                drawLine(
-                    color = p.textSecondary.copy(alpha = 0.45f),
-                    start = Offset(plotLeft, plotBottom),
-                    end = Offset(plotRight, plotBottom),
-                    strokeWidth = 1.2.dp.toPx()
-                )
+                val maxFloat = scaleMaxBytes.toFloat().coerceAtLeast(1f)
+                val stepX = plotW / (windowSize - 1).coerceAtLeast(1)
 
-                fun drawPulseWave(values: List<Long>, color: Color, drawPeakTag: Boolean, yShiftUp: Boolean) {
-                    if (values.size < 2) return
-                    val stepX = plotW / (values.size - 1).coerceAtLeast(1)
+                fun pointXY(idx: Int, value: Long): Offset {
+                    val x = leftPad + idx * stepX
+                    val norm = (value.toFloat() / maxFloat).coerceIn(0f, 1f)
+                    val y = plotBottom - norm * plotH
+                    return Offset(x, y)
+                }
+
+                fun drawPulseWave(values: List<Long>, color: Color) {
                     val linePath = Path()
                     val fillPath = Path()
-                    var lastX = plotLeft
-                    var lastY = plotBottom
-                    var peakIdx = -1
-                    var peakVal = 0L
-                    var peakX = plotLeft
-                    var peakY = plotBottom
+                    var lastPt = Offset(leftPad, plotBottom)
 
                     values.forEachIndexed { i, v ->
-                        val x = plotLeft + i * stepX
-                        val norm = (v.toFloat() / maxPeak).coerceIn(0f, 1f)
-                        val y = plotBottom - norm * plotH
-                        if (v > peakVal) {
-                            peakVal = v
-                            peakIdx = i
-                            peakX = x
-                            peakY = y
-                        }
+                        val pt = pointXY(i, v)
                         if (i == 0) {
-                            linePath.moveTo(x, y)
-                            fillPath.moveTo(x, plotBottom)
-                            fillPath.lineTo(x, y)
+                            linePath.moveTo(pt.x, pt.y)
+                            fillPath.moveTo(pt.x, plotBottom)
+                            fillPath.lineTo(pt.x, pt.y)
                         } else {
-                            val prevX = plotLeft + (i - 1) * stepX
-                            val prevNorm = (values[i - 1].toFloat() / maxPeak).coerceIn(0f, 1f)
-                            val prevY = plotBottom - prevNorm * plotH
-                            val midX = (prevX + x) / 2f
-                            linePath.cubicTo(midX, prevY, midX, y, x, y)
-                            fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                            val prev = pointXY(i - 1, values[i - 1])
+                            val midX = (prev.x + pt.x) / 2f
+                            linePath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
+                            fillPath.cubicTo(midX, prev.y, midX, pt.y, pt.x, pt.y)
                         }
-                        lastX = x
-                        lastY = y
+                        lastPt = pt
                     }
-                    fillPath.lineTo(lastX, plotBottom)
+                    fillPath.lineTo(lastPt.x, plotBottom)
                     fillPath.close()
 
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
                             colors = listOf(color.copy(alpha = 0.24f), Color.Transparent),
-                            startY = plotTop,
+                            startY = topPad,
                             endY = plotBottom
                         )
                     )
@@ -716,105 +720,94 @@ private fun EcgLivePulseChart(
                         path = linePath,
                         color = color,
                         style = Stroke(
-                            width = 2.2.dp.toPx(),
+                            width = 2.1.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
                     )
-
-                    // نقطه زنده در انتهای موج
-                    drawCircle(color = color.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = Offset(lastX, lastY))
-                    drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(lastX, lastY))
-
-                    // نمایش دایره و عدد دقیق روی نوک نقطه پیک
-                    if (drawPeakTag && peakIdx >= 0 && peakVal > 0L) {
-                        drawCircle(color = Color.White, radius = 3.8.dp.toPx(), center = Offset(peakX, peakY))
-                        drawCircle(color = color, radius = 2.4.dp.toPx(), center = Offset(peakX, peakY))
-
-                        val tagText = shortSpeedLabel(peakVal, speedUnit, lang)
-                        val tagPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                            this.color = color.toArgb()
-                            textSize = 8.5.sp.toPx()
-                            typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
-                            textAlign = AndroidPaint.Align.CENTER
-                        }
-                        val txtW = tagPaint.measureText(tagText)
-                        val padH = 4.dp.toPx()
-                        val boxW = txtW + padH * 2f
-                        val boxH = 13.dp.toPx()
-                        val clampedCenterX = peakX.coerceIn(plotLeft + boxW / 2f, plotRight - boxW / 2f)
-                        val boxBottom = (if (yShiftUp) peakY - 4.dp.toPx() else peakY + boxH + 4.dp.toPx())
-                            .coerceIn(boxH + 1f, plotBottom - 2f)
-                        val boxTop = boxBottom - boxH
-
-                        val bgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                            this.color = badgeBgDark
-                            style = AndroidPaint.Style.FILL
-                        }
-                        val borderPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                            this.color = color.toArgb()
-                            style = AndroidPaint.Style.STROKE
-                            strokeWidth = 1.dp.toPx()
-                        }
-                        val rect = AndroidRectF(
-                            clampedCenterX - boxW / 2f,
-                            boxTop,
-                            clampedCenterX + boxW / 2f,
-                            boxBottom
-                        )
-                        drawContext.canvas.nativeCanvas.drawRoundRect(rect, 5.dp.toPx(), 5.dp.toPx(), bgPaint)
-                        drawContext.canvas.nativeCanvas.drawRoundRect(rect, 5.dp.toPx(), 5.dp.toPx(), borderPaint)
-                        drawContext.canvas.nativeCanvas.drawText(
-                            tagText,
-                            clampedCenterX,
-                            boxBottom - 3.dp.toPx(),
-                            tagPaint
-                        )
-                    }
+                    drawCircle(color = color.copy(alpha = 0.35f), radius = 4.8.dp.toPx(), center = lastPt)
+                    drawCircle(color = color, radius = 2.5.dp.toPx(), center = lastPt)
                 }
 
-                drawPulseWave(rxList, PulseDownloadGreen, drawPeakTag = true, yShiftUp = true)
-                drawPulseWave(txList, PulseUploadOrange, drawPeakTag = txPeakVal > 0L && txPeakVal != rxPeakVal, yShiftUp = rxPeakVal <= 0L)
+                drawPulseWave(rxList, PulseDownloadGreen)
+                drawPulseWave(txList, PulseUploadOrange)
+
+                // نمایش نقطه و عدد پیک روی قله موج دانلود و آپلود
+                val peakPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    textSize = 9.sp.toPx()
+                    textAlign = AndroidPaint.Align.CENTER
+                    typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
+                }
+
+                val rxPeakPt = if (rxPeakVal > 0L) pointXY(rxPeakIdx, rxPeakVal) else null
+                val txPeakPt = if (txPeakVal > 0L) pointXY(txPeakIdx, txPeakVal) else null
+
+                if (rxPeakPt != null) {
+                    drawCircle(color = PulseDownloadGreen.copy(alpha = 0.35f), radius = 6.dp.toPx(), center = rxPeakPt)
+                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = rxPeakPt)
+                    val txt = "↓${formatCompactGraphSpeed(rxPeakVal, speedUnit, lang)}"
+                    val halfW = peakPaint.measureText(txt) / 2f + 3.dp.toPx()
+                    val clampedX = rxPeakPt.x.coerceIn(leftPad + halfW, plotRight - halfW)
+                    val labelY = (rxPeakPt.y - 6.dp.toPx()).coerceAtLeast(10.dp.toPx())
+                    peakPaint.color = dlPeakColorArgb
+                    drawContext.canvas.nativeCanvas.drawText(txt, clampedX, labelY, peakPaint)
+                }
+
+                if (txPeakPt != null) {
+                    drawCircle(color = PulseUploadOrange.copy(alpha = 0.35f), radius = 6.dp.toPx(), center = txPeakPt)
+                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = txPeakPt)
+                    val txt = "↑${formatCompactGraphSpeed(txPeakVal, speedUnit, lang)}"
+                    val halfW = peakPaint.measureText(txt) / 2f + 3.dp.toPx()
+                    val clampedX = txPeakPt.x.coerceIn(leftPad + halfW, plotRight - halfW)
+                    val tooClose = rxPeakPt != null &&
+                        abs(rxPeakPt.x - txPeakPt.x) < 62.dp.toPx() &&
+                        abs(rxPeakPt.y - txPeakPt.y) < 15.dp.toPx()
+                    val labelY = if (tooClose) {
+                        (txPeakPt.y + 13.dp.toPx()).coerceAtMost(plotBottom - 3.dp.toPx())
+                    } else {
+                        (txPeakPt.y - 6.dp.toPx()).coerceAtLeast(10.dp.toPx())
+                    }
+                    peakPaint.color = ulPeakColorArgb
+                    drawContext.canvas.nativeCanvas.drawText(txt, clampedX, labelY, peakPaint)
+                }
             }
         }
     }
 }
 
-private fun shortSpeedLabel(bps: Long, unit: DisplayUnit, lang: AppLanguage): String {
+private fun formatCompactGraphSpeed(bps: Long, unit: DisplayUnit, lang: AppLanguage): String {
     val safe = bps.coerceAtLeast(0L).toDouble()
-    val isFa = lang == AppLanguage.FA
-    val (v, u) = when (unit) {
-        DisplayUnit.KILOBIT -> Pair((safe * 8.0) / 1000.0, if (isFa) "ک.بت" else "Kb")
-        DisplayUnit.KILOBYTE -> Pair(safe / 1024.0, if (isFa) "ک.ب" else "KB")
-        DisplayUnit.MEGABIT -> Pair((safe * 8.0) / 1_000_000.0, if (isFa) "م.بت" else "Mb")
-        DisplayUnit.MEGABYTE -> Pair(safe / (1024.0 * 1024.0), if (isFa) "م.ب" else "MB")
-        DisplayUnit.GIGABIT -> Pair((safe * 8.0) / 1_000_000_000.0, if (isFa) "گ.بت" else "Gb")
-        DisplayUnit.GIGABYTE -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (isFa) "گ.ب" else "GB")
+    val fa = lang == AppLanguage.FA
+    val (v, suffix) = when (unit) {
+        DisplayUnit.KILOBIT -> Pair((safe * 8.0) / 1000.0, if (fa) "ک.بت" else "Kb")
+        DisplayUnit.KILOBYTE -> Pair(safe / 1024.0, if (fa) "ک.ب" else "KB")
+        DisplayUnit.MEGABIT -> Pair((safe * 8.0) / 1_000_000.0, if (fa) "م.بت" else "Mb")
+        DisplayUnit.MEGABYTE -> Pair(safe / (1024.0 * 1024.0), if (fa) "م.ب" else "MB")
+        DisplayUnit.GIGABIT -> Pair((safe * 8.0) / 1_000_000_000.0, if (fa) "گ.بت" else "Gb")
+        DisplayUnit.GIGABYTE -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (fa) "گ.ب" else "GB")
         DisplayUnit.AUTO_BIT -> {
             val bits = safe * 8.0
             when {
-                bits >= 1_000_000_000.0 -> Pair(bits / 1_000_000_000.0, if (isFa) "گ.بت" else "Gb")
-                bits >= 1_000_000.0 -> Pair(bits / 1_000_000.0, if (isFa) "م.بت" else "Mb")
-                bits >= 1000.0 -> Pair(bits / 1000.0, if (isFa) "ک.بت" else "Kb")
-                else -> Pair(bits, "b")
+                bits >= 1_000_000_000.0 -> Pair(bits / 1_000_000_000.0, if (fa) "گ.بت" else "Gb")
+                bits >= 1_000_000.0 -> Pair(bits / 1_000_000.0, if (fa) "م.بت" else "Mb")
+                else -> Pair(bits / 1000.0, if (fa) "ک.بت" else "Kb")
             }
         }
         DisplayUnit.AUTO_BYTE -> {
             when {
-                safe >= 1024.0 * 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (isFa) "گ.ب" else "GB")
-                safe >= 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0), if (isFa) "م.ب" else "MB")
-                safe >= 1024.0 -> Pair(safe / 1024.0, if (isFa) "ک.ب" else "KB")
-                else -> Pair(safe, "B")
+                safe >= 1024.0 * 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (fa) "گ.ب" else "GB")
+                safe >= 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0), if (fa) "م.ب" else "MB")
+                else -> Pair(safe / 1024.0, if (fa) "ک.ب" else "KB")
             }
         }
     }
     val num = when {
         v >= 100.0 -> String.format(Locale.US, "%.0f", v)
-        v >= 10.0 -> String.format(Locale.US, "%.0f", v)
-        v >= 0.1 -> String.format(Locale.US, "%.1f", v)
+        v >= 10.0 -> String.format(Locale.US, "%.1f", v)
+        v >= 0.05 -> String.format(Locale.US, "%.1f", v)
         else -> "0"
     }
-    return "$num $u"
+    return "$num $suffix"
 }
 
 @Composable
@@ -828,7 +821,7 @@ private fun SpeedMetricBox(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.12f))
+            .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.10f))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1111,7 +1104,7 @@ private fun StackedUsageBarChartCard(
 
                         val selLeft = safeIdx * slotWidth
                         drawRoundRect(
-                            color = if (p.isDark) Color.White.copy(alpha = 0.08f) else p.primary.copy(alpha = 0.14f),
+                            color = Color.White.copy(alpha = if (p.isDark) 0.08f else 0.25f),
                             topLeft = Offset(selLeft, 0f),
                             size = Size(slotWidth, size.height),
                             cornerRadius = CornerRadius(6f, 6f)
@@ -1137,7 +1130,7 @@ private fun StackedUsageBarChartCard(
                             if (tot <= 0f) {
                                 val minH = 5f
                                 drawRoundRect(
-                                    color = if (isSel) p.primary else p.glassSurfaceStrong,
+                                    color = if (isSel) Color.White.copy(alpha = 0.85f) else p.glassSurfaceStrong,
                                     topLeft = Offset(left, size.height - minH),
                                     size = Size(barWidth, minH),
                                     cornerRadius = CornerRadius(4f, 4f)
@@ -1176,7 +1169,7 @@ private fun StackedUsageBarChartCard(
 
                                 if (isSel) {
                                     drawRoundRect(
-                                        color = if (p.isDark) Color.White else p.textPrimary,
+                                        color = if (p.isDark) Color.White else p.primary,
                                         topLeft = Offset(left - 1.5f, topY - 1.5f),
                                         size = Size(barWidth + 3f, rxH + txH + 3f),
                                         cornerRadius = CornerRadius(6f, 6f),
@@ -1203,7 +1196,7 @@ private fun StackedUsageBarChartCard(
                                     )
                                     .border(
                                         1.dp,
-                                        if (active) ChartDownloadPurple else Color.Transparent,
+                                        if (active) Color.White.copy(alpha = 0.85f) else Color.Transparent,
                                         RoundedCornerShape(8.dp)
                                     )
                                     .clickable { selectedSlotMillis = pt.hourStartMillis }
@@ -1211,7 +1204,7 @@ private fun StackedUsageBarChartCard(
                             ) {
                                 Text(
                                     text = pt.hourLabel,
-                                    color = if (active) (if (p.isDark) Color.White else p.textPrimary) else p.textSecondary,
+                                    color = if (active) Color.White else p.textSecondary,
                                     fontSize = 10.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                     textAlign = TextAlign.Center
