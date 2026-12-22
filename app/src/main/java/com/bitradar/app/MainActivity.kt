@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +55,7 @@ import com.bitradar.app.data.PrefsManager
 import com.bitradar.app.data.SpeedTestConfig
 import com.bitradar.app.data.SpeedTestState
 import com.bitradar.app.data.TimeRange
+import com.bitradar.app.data.TrafficBytes
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.getAppStrings
 import com.bitradar.app.service.TrafficMonitorService
@@ -165,6 +169,7 @@ private fun BitRadarRootApp(
     var volumeUnit by remember { mutableStateOf(prefs.volumeUnit) }
     var speedUnit by remember { mutableStateOf(prefs.speedUnit) }
     var vpnSmartFilter by remember { mutableStateOf(prefs.vpnSmartFilter) }
+    var vpnWifiDivisor by remember { mutableFloatStateOf(displayConfig.vpnWifiDivisor) }
     var liveNotif by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var alarmConfig by remember { mutableStateOf(prefs.alarmConfig) }
 
@@ -172,6 +177,8 @@ private fun BitRadarRootApp(
     var statusBarColor by remember { mutableStateOf(displayConfig.statusBarColor) }
     var floatingOverlayEnabled by remember { mutableStateOf(TrafficMonitorService.isFloatingOverlayEnabled(context)) }
     var floatingSpeedSize by remember { mutableStateOf(displayConfig.floatingSpeedSize) }
+    var floatingRightX by remember { mutableIntStateOf(displayConfig.floatingRightX) }
+    var floatingTopY by remember { mutableIntStateOf(displayConfig.floatingTopY) }
     var refreshInterval by remember { mutableStateOf(displayConfig.refreshInterval) }
     var widgetCoreScope by remember { mutableStateOf(displayConfig.widgetCoreScope) }
     var widgetShowManual by remember { mutableStateOf(displayConfig.widgetShowManual) }
@@ -208,12 +215,15 @@ private fun BitRadarRootApp(
             displayConfig.batterySettingsVisited
         )
         hasKeepAlive = KeepAliveHelper.isUnusedAppPauseDisabled(context)
+        floatingRightX = displayConfig.floatingRightX
+        floatingTopY = displayConfig.floatingTopY
     }
 
     val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
-    var coreRange by remember { mutableStateOf(TimeRange.DAILY) }
+    var coreRange by remember { mutableStateOf(TimeRange.TODAY) }
     var coreFilter by remember { mutableStateOf(NetworkFilter.ALL) }
-    var coreTraffic by remember { mutableStateOf(CombinedTraffic()) }
+    var coreBaseTraffic by remember { mutableStateOf(CombinedTraffic()) }
+    var todayBaseTraffic by remember { mutableStateOf(CombinedTraffic()) }
     var chartPoints by remember { mutableStateOf<List<HourlyPoint>>(emptyList()) }
 
     var manualPeriod by remember { mutableStateOf(ManualPeriod.SINCE_RESET) }
@@ -222,7 +232,7 @@ private fun BitRadarRootApp(
     var wifiResetAt by remember { mutableStateOf(prefs.manualResetWifiAt) }
     var mobileResetAt by remember { mutableStateOf(prefs.manualResetMobileAt) }
 
-    var appsRange by remember { mutableStateOf(TimeRange.DAILY) }
+    var appsRange by remember { mutableStateOf(TimeRange.TODAY) }
     var appsFilter by remember { mutableStateOf(NetworkFilter.ALL) }
     var appItems by remember { mutableStateOf<List<AppUsageItem>>(emptyList()) }
     var appsLoading by remember { mutableStateOf(false) }
@@ -236,12 +246,35 @@ private fun BitRadarRootApp(
     LaunchedEffect(coreRange, manualPeriod, refreshInterval, resumeTick, manualRefreshCounter) {
         while (isActive) {
             withContext(Dispatchers.IO) {
-                coreTraffic = coreEngine.queryCoreUsage(coreRange)
+                coreBaseTraffic = coreEngine.queryCoreUsage(coreRange)
+                todayBaseTraffic = coreEngine.queryCoreUsage(TimeRange.TODAY)
                 chartPoints = coreEngine.queryCoreChartPoints(coreRange)
                 manualTraffic = coreEngine.queryManualUsage(manualPeriod)
             }
             val sleepMs = (refreshInterval.seconds.coerceAtLeast(3)) * 1000L
             delay(sleepMs)
+        }
+    }
+
+    // ادغام لحظه ای مصرف زنده سرویس با آمار هسته تا اعداد بخش هسته هرگز قفل نشوند
+    val effectiveCoreTraffic = remember(coreRange, coreBaseTraffic, todayBaseTraffic, liveSnapshot.todayTraffic) {
+        if (coreRange == TimeRange.HOURLY) {
+            coreBaseTraffic
+        } else {
+            val extraWRx = (liveSnapshot.todayTraffic.wifi.rxBytes - todayBaseTraffic.wifi.rxBytes).coerceAtLeast(0L)
+            val extraWTx = (liveSnapshot.todayTraffic.wifi.txBytes - todayBaseTraffic.wifi.txBytes).coerceAtLeast(0L)
+            val extraMRx = (liveSnapshot.todayTraffic.mobile.rxBytes - todayBaseTraffic.mobile.rxBytes).coerceAtLeast(0L)
+            val extraMTx = (liveSnapshot.todayTraffic.mobile.txBytes - todayBaseTraffic.mobile.txBytes).coerceAtLeast(0L)
+            CombinedTraffic(
+                wifi = TrafficBytes(
+                    rxBytes = coreBaseTraffic.wifi.rxBytes + extraWRx,
+                    txBytes = coreBaseTraffic.wifi.txBytes + extraWTx
+                ),
+                mobile = TrafficBytes(
+                    rxBytes = coreBaseTraffic.mobile.rxBytes + extraMRx,
+                    txBytes = coreBaseTraffic.mobile.txBytes + extraMTx
+                )
+            )
         }
     }
 
@@ -268,7 +301,12 @@ private fun BitRadarRootApp(
         isRtl = language == AppLanguage.FA
     ) {
         GlassBackground {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
                 Box(modifier = Modifier.weight(1f)) {
                     when (selectedTab) {
                         0 -> CoreMonitorScreen(
@@ -281,7 +319,7 @@ private fun BitRadarRootApp(
                             onRangeChange = { coreRange = it },
                             selectedFilter = coreFilter,
                             onFilterChange = { coreFilter = it },
-                            coreTraffic = coreTraffic,
+                            coreTraffic = effectiveCoreTraffic,
                             chartPoints = chartPoints,
                             hasUsagePermission = hasUsagePerm,
                             onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
@@ -444,6 +482,24 @@ private fun BitRadarRootApp(
                                 displayConfig.floatingSpeedSize = it
                                 TrafficMonitorService.refreshConfig(context)
                             },
+                            floatingRightX = floatingRightX,
+                            onFloatingRightXChange = {
+                                floatingRightX = it
+                                displayConfig.floatingRightX = it
+                                TrafficMonitorService.refreshConfig(context)
+                            },
+                            floatingTopY = floatingTopY,
+                            onFloatingTopYChange = {
+                                floatingTopY = it
+                                displayConfig.floatingTopY = it
+                                TrafficMonitorService.refreshConfig(context)
+                            },
+                            onResetFloatingPos = {
+                                displayConfig.resetFloatingToClockSide()
+                                floatingRightX = displayConfig.floatingRightX
+                                floatingTopY = displayConfig.floatingTopY
+                                TrafficMonitorService.refreshConfig(context)
+                            },
                             hasOverlayPerm = hasOverlayPerm,
                             onOpenOverlayPerm = {
                                 TrafficMonitorService.openOverlayPermissionSettings(context)
@@ -470,6 +526,11 @@ private fun BitRadarRootApp(
                             onVpnSmartFilterChange = {
                                 vpnSmartFilter = it
                                 prefs.vpnSmartFilter = it
+                            },
+                            vpnWifiDivisor = vpnWifiDivisor,
+                            onVpnWifiDivisorChange = {
+                                vpnWifiDivisor = it
+                                displayConfig.vpnWifiDivisor = it
                             },
                             liveNotification = liveNotif,
                             onLiveNotificationChange = {
@@ -556,10 +617,10 @@ private fun GlassBottomNavBar(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.88f))
+                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.90f))
                 )
             )
-            .border(1.2.dp, p.glassRimTop.copy(alpha = 0.45f), shape)
+            .border(1.1.dp, p.glassRimTop.copy(alpha = 0.45f), shape)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
