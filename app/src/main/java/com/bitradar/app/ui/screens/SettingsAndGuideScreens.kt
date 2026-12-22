@@ -59,7 +59,6 @@ import com.bitradar.app.ui.theme.GlassCard
 import com.bitradar.app.ui.theme.GlassChip
 import com.bitradar.app.ui.theme.GlassSectionTitle
 import com.bitradar.app.ui.theme.LocalGlassPalette
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -98,8 +97,6 @@ fun SettingsScreen(
     onWidgetShowManualChange: (Boolean) -> Unit,
     vpnSmartFilter: Boolean,
     onVpnSmartFilterChange: (Boolean) -> Unit,
-    vpnWifiDivisor: Float,
-    onVpnWifiDivisorChange: (Float) -> Unit,
     liveNotification: Boolean,
     onLiveNotificationChange: (Boolean) -> Unit,
     alarmConfig: AlarmConfig,
@@ -149,7 +146,7 @@ fun SettingsScreen(
             )
         }
 
-        // 1- ظاهر، دو سبک تم شیشه ای (شیشه ای شفاف و دارک شیشه ای) و زبان
+        // 1- ظاهر، دو سبک تم شیشه ای و زبان
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -287,7 +284,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // اهرم های تنظیم دقیق مکان نوار سرعت شناور (تا هرگز زیر دوربین گیر نکند)
                 if (floatingOverlayEnabled && hasOverlayPerm) {
                     Column(
                         modifier = Modifier
@@ -500,38 +496,20 @@ fun SettingsScreen(
             }
         }
 
-        // 5- موتور فیلترشکن، ضریب کالیبراسیون و اعلان زنده
+        // 5- موتور هوشمند فیلترشکن (100% خودکار) و اعلان زنده
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.engineSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 SettingSwitchRow(
                     title = strings.vpnFilterLabel,
-                    subtitle = strings.vpnFilterDesc,
+                    subtitle = if (isFa) {
+                        "تشخیص و کالیبراسیون 100 درصد خودکار با کارت شبکه فیزیکی هسته اندروید (بدون نیاز به تنظیم دستی)"
+                    } else {
+                        "100% automatic deduplication synced directly with the Android physical kernel NIC"
+                    },
                     checked = vpnSmartFilter,
                     onCheckedChange = onVpnSmartFilterChange
                 )
-
-                if (vpnSmartFilter) {
-                    Text(
-                        text = if (isFa) "ضریب حذف دوبارشماری فیلترشکن روی وای‌فای (پیش‌فرض: 2x)" else "VPN Wi-Fi Deduplication Factor (Default: 2x)",
-                        color = p.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x", 2.5f to "2.5x", 3.0f to "3x").forEach { (div, lbl) ->
-                            GlassChip(
-                                text = lbl,
-                                selected = abs(vpnWifiDivisor - div) < 0.05f,
-                                onClick = { onVpnWifiDivisorChange(div) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
                 SettingSwitchRow(
                     title = strings.liveNotifLabel,
                     subtitle = strings.liveNotifDesc,
@@ -760,24 +738,24 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "1- تب هسته، نبض زنده و نمودار رأس ساعت" to "مصرف واقعی دانلود و آپلود را از ساعت 00:00 بامداد به وقت گوشی و با آپدیت زنده نمایش می‌دهد. در کارت سرعت لحظه‌ای، نمودار نبض زنده با رنگ سبز برای دانلود و نارنجی برای آپلود فعال است. روی نمودار میله‌ای، لمس مستقیم هر میله جزئیات دانلود (بنفش)، آپلود (سبز) و مجموع آن ساعت یا روز را ثابت نگه می‌دارد.",
-            "2- فیلتر هوشمند فیلترشکن (V2RayNG)" to "ترافیک تکراری تونل فیلترشکن را حذف می‌کند و در تنظیمات نیز می‌توانید ضریب کالیبراسیون وای‌فای را در صورت نیاز بین 1x تا 3x دقیق تنظیم کنید.",
+            "1- تب هسته، گراف ضربانی و نمودار رأس ساعت" to "مصرف واقعی را مستقیماً از کارت شبکه فیزیکی هسته اندروید از ساعت 00:00 بامداد به وقت گوشی نشان می‌دهد. در هر دو صفحه هسته و شمارنده دستی، گراف ضربانی زنده با محور سرعت و زمان و نمایش عدد دقیق پیک (سبز دانلود، نارنجی آپلود) فعال است.",
+            "2- فیلتر هوشمند و خودکار فیلترشکن (V2RayNG)" to "حجم مصرفی را فقط از روی کارت شبکه فیزیکی هسته ثبت کرده و سرعت لحظه‌ای را به‌صورت صددرصد خودکار کالیبره می‌کند تا هنگام روشن بودن فیلترشکن هرگز مصرف اضافی ثبت نشود.",
             "3- تب شمارنده دستی قابل ریست" to "کاملاً مجزا از آمار هسته است و با خاموش و روشن شدن گوشی صفر نمی‌شود.",
-            "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را در بازه امروز، ساعتی، 24 ساعته، هفتگی و ماهانه نمایش می‌دهد.",
-            "5- تب تست سرعت با درجه آنالوگ و سرور خودکار" to "دارای درجه آنالوگ عقربه‌ای وسط صفحه، پینگ و جیتر واقعی حتی هنگام روشن بودن فیلترشکن (عبور واقعی از داخل تونل فیلترشکن) و دو دکمه اتوماتیک برای انتخاب نزدیک‌ترین سرور داخل ایران یا خارج از ایران.",
-            "6- تب رادار وای‌فای و آنتن دو سیم‌کارت" to "رادار صوتی وای‌فای با بوق متناسب با قدرت سیگنال و نمایش جداگانه مشخصات مهندسی آنتن هر دو سیم‌کارت (RSRP، RSRQ، SINR، باند فرکانسی و اطلاعات دکل).",
-            "7- نوار سرعت کنار ساعت، اهرم جابه‌جایی و ویجت" to "نوار سرعت رنگی به صورت پیش‌فرض کنار ساعت قرار می‌گیرد و هم با انگشت و هم با اهرم‌های افقی و عمودی در تنظیمات قابل جابه‌جایی است.",
-            "8- امنیت و حریم خصوصی" to "تمامی آمارها صددرصد روی حافظه داخلی گوشی باقی می‌مانند و هیچ داده‌ای به بیرون ارسال نمی‌شود."
+            "4- تب برنامه‌ها" to "مصرف دانلود و آپلود تک‌تک اپلیکیشن‌ها را در بازه‌های مختلف نمایش می‌دهد.",
+            "5- تب تست سرعت آنالوگ و انتخاب هوشمند سرور" to "دارای درجه آنالوگ مدرن وسط صفحه، پینگ و جیتر واقعی از داخل فیلترشکن، انتخاب هوشمند نزدیک‌ترین سرور ایران و خارج، و نمایش نام سرور، کشور، شهر، آی‌اس‌پی و فاصله بر حسب کیلومتر.",
+            "6- تب رادار وای‌فای و آنتن دو سیم‌کارت" to "رادار صوتی وای‌فای با بوق متناسب با سیگنال و نمایش جداگانه مشخصات مهندسی آنتن سیم‌کارت 1 و 2.",
+            "7- نوار سرعت کنار ساعت و ویجت" to "نوار سرعت رنگی به صورت پیش‌فرض کنار ساعت قرار می‌گیرد و با انگشت یا اهرم‌های تنظیمات جابه‌جا می‌شود.",
+            "8- امنیت و حریم خصوصی" to "تمامی آمارها صددرصد روی حافظه داخلی گوشی ذخیره می‌شوند و هیچ داده‌ای به بیرون ارسال نمی‌گردد."
         )
     } else {
         listOf(
-            "1. Core Tab, Live ECG Pulse & Local-Hour Chart" to "Tracks live usage aligned to your phone's 00:00 local midnight. Features a live ECG pulse graph (Green = Download, Orange = Upload) and direct-touch dual-color bar chart.",
-            "2. Smart VPN Deduplication (V2RayNG)" to "Eliminates VPN tunnel double-counting, with an optional fine-tune factor (1x-3x) in Settings.",
+            "1. Core Tab, Live Pulse Graph & Local-Hour Chart" to "Reads real usage directly from the physical kernel NIC aligned to 00:00 local midnight. Both Core and Manual tabs feature a live pulse graph with X/Y axes and peak badges (Green = Download, Orange = Upload).",
+            "2. 100% Automatic VPN Deduplication (V2RayNG)" to "Records volume directly from physical hardware NIC stats and auto-calibrates live speed with zero manual multipliers.",
             "3. Independent Resettable Counter" to "Completely separate from Core stats and persists across reboots.",
-            "4. Per-App Usage Tab" to "Displays Download and Upload traffic for each app across Today, Hourly, 24h, Weekly, and Monthly windows.",
-            "5. Analog Speed Test & Auto Nearest Server" to "Includes a center analog speedometer dial, real end-to-end ping/jitter even over VPN tunnels, and Auto Nearest Iran / Global server selection.",
-            "6. Wi-Fi Audio Sonar & Dual-SIM Antenna Radar" to "Audio sonar beeper for Wi-Fi plus separate Dual-SIM antenna and tower engineering metrics.",
-            "7. Clock-Side Speed Bar, Position Sliders & Widget" to "Appears next to the clock by default and can be positioned precisely via finger drag or horizontal/vertical sliders in Settings.",
+            "4. Per-App Usage Tab" to "Displays Download and Upload traffic for each app across all timeframes.",
+            "5. Modern Analog Speed Test & Smart Server" to "Includes a modern analog speedometer, real VPN-aware ping/jitter, Auto Nearest Iran/Global server selection, plus Server Country, City, ISP, and Distance in km.",
+            "6. Wi-Fi Audio Sonar & Dual-SIM Radar" to "Audio sonar beeper for Wi-Fi plus separate Dual-SIM antenna and tower engineering metrics.",
+            "7. Clock-Side Speed Bar & Widget" to "Appears next to the clock by default and can be positioned via finger drag or sliders.",
             "8. Privacy & Security" to "100% offline local storage with zero tracking."
         )
     }
