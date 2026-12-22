@@ -76,6 +76,9 @@ class TrafficMonitorService : Service() {
     private var overlayView: TextView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
 
+    private val rxPulseHistory = ArrayList<Long>(36)
+    private val txPulseHistory = ArrayList<Long>(36)
+
     @Volatile private var lastRxBps: Long = 0L
     @Volatile private var lastTxBps: Long = 0L
     @Volatile private var lastTodayWifi: Long = 0L
@@ -91,6 +94,10 @@ class TrafficMonitorService : Service() {
         notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         createChannels()
+        repeat(24) {
+            rxPulseHistory.add(0L)
+            txPulseHistory.add(0L)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -140,7 +147,7 @@ class TrafficMonitorService : Service() {
             var secondsElapsedSinceReport = 0
             var accRx = 0L
             var accTx = 0L
-            var cachedToday = engine.queryCoreUsage(TimeRange.DAILY)
+            var cachedToday = engine.queryCoreUsage(TimeRange.TODAY)
             var lastHeavyQuerySec = 0
 
             while (isActive) {
@@ -159,16 +166,13 @@ class TrafficMonitorService : Service() {
                     prev = prevSample,
                     curr = currSample,
                     vpnActive = vpnActive,
-                    smartFilter = prefs.vpnSmartFilter
+                    smartFilter = prefs.vpnSmartFilter,
+                    wifiVpnDivisor = displayConfig.vpnWifiDivisor.toDouble()
                 )
                 prevSample = currSample
 
-                db.addTrafficDelta(
-                    wifiRxDelta = cleanDeltas.wifi.rxBytes,
-                    wifiTxDelta = cleanDeltas.wifi.txBytes,
-                    mobileRxDelta = cleanDeltas.mobile.rxBytes,
-                    mobileTxDelta = cleanDeltas.mobile.txBytes
-                )
+                // ثبت همزمان در دیتابیس و حافظه زنده هسته
+                engine.recordLiveDelta(cleanDeltas)
 
                 accRx += cleanDeltas.totalRx
                 accTx += cleanDeltas.totalTx
@@ -183,8 +187,15 @@ class TrafficMonitorService : Service() {
                     accTx = 0L
                     secondsElapsedSinceReport = 0
 
-                    if (lastHeavyQuerySec >= maxOf(5, targetIntervalSec)) {
-                        cachedToday = engine.queryCoreUsage(TimeRange.DAILY)
+                    synchronized(rxPulseHistory) {
+                        rxPulseHistory.add(avgRxPerSec)
+                        if (rxPulseHistory.size > 36) rxPulseHistory.removeAt(0)
+                        txPulseHistory.add(avgTxPerSec)
+                        if (txPulseHistory.size > 36) txPulseHistory.removeAt(0)
+                    }
+
+                    if (lastHeavyQuerySec >= maxOf(4, targetIntervalSec)) {
+                        cachedToday = engine.queryCoreUsage(TimeRange.TODAY)
                         val coreForWidget = engine.queryCoreForWidgetScope(displayConfig.widgetCoreScope)
                         val manualForWidget = engine.queryManualUsage(ManualPeriod.SINCE_RESET)
                         displayConfig.saveWidgetExtendedStats(
@@ -205,12 +216,21 @@ class TrafficMonitorService : Service() {
                     lastTodayMobile = cachedToday.mobile.totalBytes
                     lastVpnActive = vpnActive
 
+                    val rxHistCopy: List<Long>
+                    val txHistCopy: List<Long>
+                    synchronized(rxPulseHistory) {
+                        rxHistCopy = rxPulseHistory.toList()
+                        txHistCopy = txPulseHistory.toList()
+                    }
+
                     val snapshot = LiveSpeedSnapshot(
                         rxBytesPerSec = avgRxPerSec,
                         txBytesPerSec = avgTxPerSec,
                         activeNetwork = activeNet,
                         isVpnActive = vpnActive,
                         todayTraffic = cachedToday,
+                        rxHistory = rxHistCopy,
+                        txHistory = txHistCopy,
                         timestamp = System.currentTimeMillis()
                     )
                     _liveSnapshot.value = snapshot
@@ -245,6 +265,10 @@ class TrafficMonitorService : Service() {
         }
     }
 
+    /**
+     * قرارگیری پیش فرض نوار سرعت رنگی در سمت راست (کنار ساعت و کنار سرعت سنج بغل ساعت)
+     * با قابلیت جابه جایی هم با انگشت و هم با اهرم های دقیق تنظیمات تا زیر دوربین گیر نکند.
+     */
     private fun syncFloatingOverlay(rxBps: Long, txBps: Long) {
         val shouldShow = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
         mainHandler.post {
@@ -274,7 +298,7 @@ class TrafficMonitorService : Service() {
             if (overlayView == null) {
                 val tv = TextView(this).apply {
                     typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-                    setPadding(14, 3, 14, 3)
+                    setPadding(12, 2, 12, 2)
                     setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
                 }
 
@@ -285,7 +309,6 @@ class TrafficMonitorService : Service() {
                     WindowManager.LayoutParams.TYPE_PHONE
                 }
 
-                val savedPos = readOverlayPos(this)
                 val params = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -295,9 +318,10 @@ class TrafficMonitorService : Service() {
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT
                 ).apply {
-                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    x = savedPos.first
-                    y = savedPos.second
+                    // استفاده از RIGHT به جای END تا در زبان فارسی و انگلیسی همیشه کنار ساعت باقی بماند
+                    gravity = Gravity.TOP or Gravity.RIGHT
+                    x = displayConfig.floatingRightX
+                    y = displayConfig.floatingTopY
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         layoutInDisplayCutoutMode =
                             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -318,13 +342,14 @@ class TrafficMonitorService : Service() {
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            params.x = initialX + (event.rawX - initialTouchX).toInt()
-                            params.y = (initialY + (event.rawY - initialTouchY).toInt()).coerceAtLeast(0)
+                            params.x = (initialX - (event.rawX - initialTouchX).toInt()).coerceIn(0, 900)
+                            params.y = (initialY + (event.rawY - initialTouchY).toInt()).coerceIn(0, 450)
                             runCatching { wm.updateViewLayout(tv, params) }
                             true
                         }
                         MotionEvent.ACTION_UP -> {
-                            saveOverlayPos(this, params.x, params.y)
+                            displayConfig.floatingRightX = params.x
+                            displayConfig.floatingTopY = params.y
                             true
                         }
                         else -> false
@@ -348,11 +373,21 @@ class TrafficMonitorService : Service() {
                 tv.setTextColor(colorArgb)
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 28f
-                    setColor(0x88060D20.toInt())
-                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0x99000000.toInt())
+                    cornerRadius = 24f
+                    setColor(0x99050914.toInt())
+                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0xAA000000.toInt())
                 }
                 tv.background = bg
+
+                overlayParams?.let { params ->
+                    val targetX = displayConfig.floatingRightX
+                    val targetY = displayConfig.floatingTopY
+                    if (params.x != targetX || params.y != targetY) {
+                        params.x = targetX
+                        params.y = targetY
+                        runCatching { wm.updateViewLayout(tv, params) }
+                    }
+                }
             }
         }
     }
@@ -485,10 +520,6 @@ class TrafficMonitorService : Service() {
         return builder.build()
     }
 
-    /**
-     * رسم لبه‌به‌لبه و حداکثر اندازه ممکن در آیکون کنار ساعت (بدون کوچک‌ترین حاشیه خالی)
-     * با استفاده از فونت فشرده و پررنگ تا دقیقاً هم‌اندازه سرعت‌سنج فابریک گوشی دیده شود
-     */
     private fun createLargeSpeedIconBitmap(
         rxBps: Long,
         txBps: Long,
@@ -605,7 +636,6 @@ class TrafficMonitorService : Service() {
         }
 
         val numStr = when {
-            v >= 100.0 -> String.format(Locale.US, "%.0f", v)
             v >= 10.0 -> String.format(Locale.US, "%.0f", v)
             v >= 0.1 -> String.format(Locale.US, "%.1f", v)
             else -> "0"
@@ -733,16 +763,6 @@ class TrafficMonitorService : Service() {
         fun setFloatingOverlayEnabled(context: Context, enabled: Boolean) {
             val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
             sp.edit().putBoolean("floating_overlay_enabled", enabled).apply()
-        }
-
-        private fun readOverlayPos(context: Context): Pair<Int, Int> {
-            val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
-            return Pair(sp.getInt("overlay_x", 0), sp.getInt("overlay_y", 6))
-        }
-
-        private fun saveOverlayPos(context: Context, x: Int, y: Int) {
-            val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
-            sp.edit().putInt("overlay_x", x).putInt("overlay_y", y).apply()
         }
     }
 }
