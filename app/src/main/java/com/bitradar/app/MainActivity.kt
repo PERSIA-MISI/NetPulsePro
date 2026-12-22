@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.core.CoreTrafficEngine
 import com.bitradar.app.core.KeepAliveHelper
+import com.bitradar.app.core.LiveTrafficBridge
 import com.bitradar.app.core.PermissionHelper
 import com.bitradar.app.core.SignalRadarEngine
 import com.bitradar.app.core.SpeedTestEngine
@@ -55,7 +55,6 @@ import com.bitradar.app.data.PrefsManager
 import com.bitradar.app.data.SpeedTestConfig
 import com.bitradar.app.data.SpeedTestState
 import com.bitradar.app.data.TimeRange
-import com.bitradar.app.data.TrafficBytes
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.getAppStrings
 import com.bitradar.app.service.TrafficMonitorService
@@ -169,7 +168,6 @@ private fun BitRadarRootApp(
     var volumeUnit by remember { mutableStateOf(prefs.volumeUnit) }
     var speedUnit by remember { mutableStateOf(prefs.speedUnit) }
     var vpnSmartFilter by remember { mutableStateOf(prefs.vpnSmartFilter) }
-    var vpnWifiDivisor by remember { mutableFloatStateOf(displayConfig.vpnWifiDivisor) }
     var liveNotif by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var alarmConfig by remember { mutableStateOf(prefs.alarmConfig) }
 
@@ -222,8 +220,7 @@ private fun BitRadarRootApp(
     val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
     var coreRange by remember { mutableStateOf(TimeRange.TODAY) }
     var coreFilter by remember { mutableStateOf(NetworkFilter.ALL) }
-    var coreBaseTraffic by remember { mutableStateOf(CombinedTraffic()) }
-    var todayBaseTraffic by remember { mutableStateOf(CombinedTraffic()) }
+    var coreTraffic by remember { mutableStateOf(CombinedTraffic()) }
     var chartPoints by remember { mutableStateOf<List<HourlyPoint>>(emptyList()) }
 
     var manualPeriod by remember { mutableStateOf(ManualPeriod.SINCE_RESET) }
@@ -243,38 +240,16 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
+    // خوانش یکپارچه آمار هسته و شمارنده دستی از پل مشترک (بدون افت تدریجی عدد)
     LaunchedEffect(coreRange, manualPeriod, refreshInterval, resumeTick, manualRefreshCounter) {
         while (isActive) {
             withContext(Dispatchers.IO) {
-                coreBaseTraffic = coreEngine.queryCoreUsage(coreRange)
-                todayBaseTraffic = coreEngine.queryCoreUsage(TimeRange.TODAY)
+                coreTraffic = coreEngine.queryCoreUsage(coreRange)
                 chartPoints = coreEngine.queryCoreChartPoints(coreRange)
                 manualTraffic = coreEngine.queryManualUsage(manualPeriod)
             }
-            val sleepMs = (refreshInterval.seconds.coerceAtLeast(3)) * 1000L
+            val sleepMs = (refreshInterval.seconds.coerceAtLeast(2)) * 1000L
             delay(sleepMs)
-        }
-    }
-
-    // ادغام لحظه ای مصرف زنده سرویس با آمار هسته تا اعداد بخش هسته هرگز قفل نشوند
-    val effectiveCoreTraffic = remember(coreRange, coreBaseTraffic, todayBaseTraffic, liveSnapshot.todayTraffic) {
-        if (coreRange == TimeRange.HOURLY) {
-            coreBaseTraffic
-        } else {
-            val extraWRx = (liveSnapshot.todayTraffic.wifi.rxBytes - todayBaseTraffic.wifi.rxBytes).coerceAtLeast(0L)
-            val extraWTx = (liveSnapshot.todayTraffic.wifi.txBytes - todayBaseTraffic.wifi.txBytes).coerceAtLeast(0L)
-            val extraMRx = (liveSnapshot.todayTraffic.mobile.rxBytes - todayBaseTraffic.mobile.rxBytes).coerceAtLeast(0L)
-            val extraMTx = (liveSnapshot.todayTraffic.mobile.txBytes - todayBaseTraffic.mobile.txBytes).coerceAtLeast(0L)
-            CombinedTraffic(
-                wifi = TrafficBytes(
-                    rxBytes = coreBaseTraffic.wifi.rxBytes + extraWRx,
-                    txBytes = coreBaseTraffic.wifi.txBytes + extraWTx
-                ),
-                mobile = TrafficBytes(
-                    rxBytes = coreBaseTraffic.mobile.rxBytes + extraMRx,
-                    txBytes = coreBaseTraffic.mobile.txBytes + extraMTx
-                )
-            )
         }
     }
 
@@ -319,7 +294,7 @@ private fun BitRadarRootApp(
                             onRangeChange = { coreRange = it },
                             selectedFilter = coreFilter,
                             onFilterChange = { coreFilter = it },
-                            coreTraffic = effectiveCoreTraffic,
+                            coreTraffic = coreTraffic,
                             chartPoints = chartPoints,
                             hasUsagePermission = hasUsagePerm,
                             onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
@@ -331,6 +306,8 @@ private fun BitRadarRootApp(
                             strings = strings,
                             lang = language,
                             volumeUnit = volumeUnit,
+                            speedUnit = speedUnit,
+                            liveSnapshot = liveSnapshot,
                             selectedPeriod = manualPeriod,
                             onPeriodChange = { manualPeriod = it },
                             selectedFilter = manualFilter,
@@ -341,6 +318,7 @@ private fun BitRadarRootApp(
                             onReset = { filter ->
                                 val now = System.currentTimeMillis()
                                 db.resetManual(filter)
+                                LiveTrafficBridge.resetPreview(filter)
                                 when (filter) {
                                     NetworkFilter.ALL -> {
                                         prefs.manualResetWifiAt = now
@@ -526,11 +504,6 @@ private fun BitRadarRootApp(
                             onVpnSmartFilterChange = {
                                 vpnSmartFilter = it
                                 prefs.vpnSmartFilter = it
-                            },
-                            vpnWifiDivisor = vpnWifiDivisor,
-                            onVpnWifiDivisorChange = {
-                                vpnWifiDivisor = it
-                                displayConfig.vpnWifiDivisor = it
                             },
                             liveNotification = liveNotif,
                             onLiveNotificationChange = {
