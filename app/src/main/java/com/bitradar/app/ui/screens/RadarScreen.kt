@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import com.bitradar.app.core.SignalRadarEngine
 import com.bitradar.app.data.AppLanguage
 import com.bitradar.app.data.AppStrings
 import com.bitradar.app.data.CellularSignalState
+import com.bitradar.app.data.NearbyWifiItem
 import com.bitradar.app.data.WifiSignalState
 import com.bitradar.app.ui.theme.GlassBadge
 import com.bitradar.app.ui.theme.GlassButton
@@ -55,7 +57,9 @@ import com.bitradar.app.ui.theme.LocalGlassPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 fun RadarScreen(
@@ -68,9 +72,14 @@ fun RadarScreen(
 ) {
     val p = LocalGlassPalette.current
     val isFa = lang == AppLanguage.FA
+    val scope = rememberCoroutineScope()
 
+    // 0 = رادار وای فای متصل، 1 = اسکنر وای فای اطراف، 2 = آنتن دو سیم کارت
     var selectedSubTab by remember { mutableIntStateOf(0) }
     var wifiState by remember { mutableStateOf(WifiSignalState()) }
+    var nearbyWifis by remember { mutableStateOf<List<NearbyWifiItem>>(emptyList()) }
+    var isScanningNearby by remember { mutableStateOf(false) }
+    var scanStatusMsg by remember { mutableStateOf("") }
     var simList by remember { mutableStateOf<List<CellularSignalState>>(emptyList()) }
     var selectedSimSlot by remember { mutableIntStateOf(1) }
     var audioSonarEnabled by remember { mutableStateOf(false) }
@@ -85,6 +94,29 @@ fun RadarScreen(
                 selectedSimSlot = updatedSims.first().simSlot
             }
             delay(900L)
+        }
+    }
+
+    // اسکن خودکار و بروزرسانی فهرست هنگام ورود به تب وای فای اطراف
+    LaunchedEffect(selectedSubTab, hasLocationPermission) {
+        if (selectedSubTab == 1 && hasLocationPermission) {
+            isScanningNearby = true
+            withContext(Dispatchers.IO) {
+                radarEngine.triggerNearbyWifiScan()
+                nearbyWifis = radarEngine.readNearbyWifiNetworks()
+            }
+            delay(1500L)
+            withContext(Dispatchers.IO) {
+                nearbyWifis = radarEngine.readNearbyWifiNetworks()
+            }
+            isScanningNearby = false
+
+            while (isActive && selectedSubTab == 1) {
+                delay(4000L)
+                nearbyWifis = withContext(Dispatchers.IO) {
+                    radarEngine.readNearbyWifiNetworks()
+                }
+            }
         }
     }
 
@@ -115,7 +147,7 @@ fun RadarScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(
                 text = strings.wifiRadarTab,
@@ -124,11 +156,20 @@ fun RadarScreen(
                 modifier = Modifier.weight(1f)
             )
             GlassChip(
-                text = strings.cellularTab,
+                text = if (isFa) "وای‌فای اطراف" else "Nearby Wi-Fi",
                 selected = selectedSubTab == 1,
                 onClick = {
                     audioSonarEnabled = false
                     selectedSubTab = 1
+                },
+                modifier = Modifier.weight(1f)
+            )
+            GlassChip(
+                text = strings.cellularTab,
+                selected = selectedSubTab == 2,
+                onClick = {
+                    audioSonarEnabled = false
+                    selectedSubTab = 2
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -139,9 +180,9 @@ fun RadarScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (isFa) {
-                            "برای نمایش مشخصات هر دو سیم‌کارت، نام وای‌فای، کانال و اطلاعات دکل آنتن، دسترسی موقعیت و وضعیت تلفن را تایید کنید."
+                            "برای اسکن وای‌فای‌های اطراف، نمایش کانال‌ها و مشخصات هر دو سیم‌کارت، دسترسی موقعیت و تلفن را تایید کنید (و لوکیشن گوشی روشن باشد)."
                         } else {
-                            "Grant Location & Phone permissions for Dual-SIM antenna details, Wi-Fi channel, and cell tower info."
+                            "Grant Location & Phone permissions (and enable GPS) for Nearby Wi-Fi scanning, channels, and Dual-SIM details."
                         },
                         color = p.textPrimary,
                         fontSize = 12.sp
@@ -156,16 +197,43 @@ fun RadarScreen(
             }
         }
 
-        if (selectedSubTab == 0) {
-            WifiRadarSection(
+        when (selectedSubTab) {
+            0 -> WifiRadarSection(
                 strings = strings,
                 isFa = isFa,
                 state = wifiState,
                 audioEnabled = audioSonarEnabled,
                 onToggleAudio = { audioSonarEnabled = it }
             )
-        } else {
-            DualSimCellularSection(
+
+            1 -> NearbyWifiScannerSection(
+                strings = strings,
+                isFa = isFa,
+                networks = nearbyWifis,
+                isScanning = isScanningNearby,
+                statusMsg = scanStatusMsg,
+                onRescan = {
+                    scope.launch {
+                        isScanningNearby = true
+                        scanStatusMsg = if (isFa) "در حال اسکن شبکه‌های اطراف..." else "Scanning nearby networks..."
+                        val started = withContext(Dispatchers.IO) {
+                            radarEngine.triggerNearbyWifiScan()
+                        }
+                        delay(1800L)
+                        nearbyWifis = withContext(Dispatchers.IO) {
+                            radarEngine.readNearbyWifiNetworks()
+                        }
+                        isScanningNearby = false
+                        scanStatusMsg = if (started) {
+                            if (isFa) "اسکن تازه کامل شد" else "Fresh scan completed"
+                        } else {
+                            if (isFa) "نتایج آخرین اسکن سیستم نمایش داده شد (محدودیت نرخ اسکن اندروید)" else "Showing latest system scan (Android scan throttle active)"
+                        }
+                    }
+                }
+            )
+
+            else -> DualSimCellularSection(
                 strings = strings,
                 isFa = isFa,
                 simList = simList,
@@ -175,6 +243,256 @@ fun RadarScreen(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun NearbyWifiScannerSection(
+    strings: AppStrings,
+    isFa: Boolean,
+    networks: List<NearbyWifiItem>,
+    isScanning: Boolean,
+    statusMsg: String,
+    onRescan: () -> Unit
+) {
+    val p = LocalGlassPalette.current
+    var bandFilter by remember { mutableIntStateOf(0) } // 0 = همه، 1 = 2.4G، 2 = 5G+
+
+    val filtered = remember(networks, bandFilter) {
+        when (bandFilter) {
+            1 -> networks.filter { it.bandLabel == "2.4 GHz" }
+            2 -> networks.filter { it.bandLabel == "5 GHz" || it.bandLabel == "6 GHz" }
+            else -> networks
+        }
+    }
+
+    val count24 = remember(networks) { networks.count { it.bandLabel == "2.4 GHz" } }
+    val count5 = remember(networks) { networks.count { it.bandLabel == "5 GHz" || it.bandLabel == "6 GHz" } }
+
+    // محاسبه خلوت ترین کانال استاندارد 2.4 گیگاهرتز (1، 6 یا 11)
+    val best24Channel = remember(networks) {
+        val ch24 = networks.filter { it.bandLabel == "2.4 GHz" && it.channel in 1..14 }
+        listOf(1, 6, 11).minByOrNull { target ->
+            ch24.count { kotlin.math.abs(it.channel - target) <= 2 }
+        } ?: 1
+    }
+
+    GlassCard(accentColor = p.primary) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isFa) "اسکنر شبکه‌های وای‌فای اطراف" else "Nearby Wi-Fi Analyzer",
+                        color = p.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = if (isFa) {
+                            "یافت‌شده: \u200E${networks.size} شبکه  •  2.4G: \u200E$count24  •  5G: \u200E$count5"
+                        } else {
+                            "Found: ${networks.size}  •  2.4G: $count24  •  5G: $count5"
+                        },
+                        color = p.textSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                GlassChip(
+                    text = if (isScanning) (if (isFa) "اسکن..." else "Scan...") else (if (isFa) "اسکن مجدد ↻" else "Scan ↻"),
+                    selected = true,
+                    onClick = onRescan
+                )
+            }
+
+            if (networks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.success.copy(alpha = if (p.isDark) 0.14f else 0.12f))
+                        .border(1.dp, p.success.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isFa) "خلوت‌ترین کانال پیشنهادی برای مودم (2.4 GHz)" else "Least crowded 2.4 GHz channel",
+                        color = p.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    GlassBadge(text = "CH $best24Channel", color = p.success)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                GlassChip(
+                    text = if (isFa) "همه (${networks.size})" else "All (${networks.size})",
+                    selected = bandFilter == 0,
+                    onClick = { bandFilter = 0 },
+                    modifier = Modifier.weight(1f)
+                )
+                GlassChip(
+                    text = "2.4 GHz ($count24)",
+                    selected = bandFilter == 1,
+                    onClick = { bandFilter = 1 },
+                    modifier = Modifier.weight(1f)
+                )
+                GlassChip(
+                    text = "5/6 GHz ($count5)",
+                    selected = bandFilter == 2,
+                    onClick = { bandFilter = 2 },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (statusMsg.isNotBlank()) {
+                Text(text = statusMsg, color = p.textSecondary, fontSize = 10.5.sp)
+            }
+        }
+    }
+
+    if (filtered.isEmpty()) {
+        GlassCard {
+            Text(
+                text = if (isFa) {
+                    "شبکه‌ای یافت نشد. مطمئن شوید وای‌فای و لوکیشن (GPS) گوشی روشن است و روی «اسکن مجدد» بزنید."
+                } else {
+                    "No networks found. Make sure Wi-Fi and GPS Location are ON, then tap Scan."
+                },
+                color = p.textSecondary,
+                fontSize = 12.sp
+            )
+        }
+    } else {
+        filtered.forEach { net ->
+            val qColor = signalQualityColor(net.qualityPercent, p.success, p.primary, p.warning, p.danger)
+            val secColor = when {
+                net.securityProtocol.startsWith("WPA3") || net.securityProtocol.contains("WPA3") -> p.success
+                net.securityProtocol.startsWith("WPA2") -> p.primary
+                net.securityProtocol.startsWith("Open") || net.securityProtocol.startsWith("WEP") -> p.danger
+                else -> p.warning
+            }
+            val distText = String.format(Locale.US, "~%.1f", net.approxDistanceMeters)
+
+            GlassCard(accentColor = if (net.isConnectedCurrent) p.success else qColor) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (net.isHidden) {
+                                        if (isFa) "شبکه مخفی (Hidden)" else "Hidden Network"
+                                    } else net.ssid,
+                                    color = p.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (net.isConnectedCurrent) {
+                                    GlassBadge(
+                                        text = if (isFa) "متصل" else "Connected",
+                                        color = p.success
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "\u200E${net.bssid}",
+                                color = p.textSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "\u200E${net.rssiDbm} dBm",
+                                color = qColor,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "\u200E${net.qualityPercent}% • $distText ${if (isFa) "متر" else "m"}",
+                                color = p.textSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+
+                    // نوار گرافیکی قدرت سیگنال
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.glassSurfaceStrong)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((net.qualityPercent / 100f).coerceIn(0.04f, 1f))
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(qColor)
+                        )
+                    }
+
+                    // برچسب های مشخصات فنی کانال، باند، پهنای باند و پروتکل رمزنگاری
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassBadge(
+                            text = "\u200E${net.bandLabel} • CH ${net.channel}",
+                            color = p.primary
+                        )
+                        GlassBadge(
+                            text = "\u200E${net.channelWidthMhz} MHz",
+                            color = p.secondary
+                        )
+                        GlassBadge(
+                            text = "\u200E${net.securityProtocol}",
+                            color = secColor
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "\u200E${net.wifiStandard}  •  ${net.frequencyMhz} MHz",
+                            color = p.textSecondary,
+                            fontSize = 10.5.sp
+                        )
+                        if (net.hasWps) {
+                            Text(
+                                text = "WPS",
+                                color = p.warning,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -299,7 +617,6 @@ private fun DualSimCellularSection(
         ?: simList.firstOrNull()
         ?: CellularSignalState()
 
-    // نمایش همزمان وضعیت هر دو سیم کارت و امکان انتخاب سریع هرکدام
     if (simList.size >= 2) {
         Row(
             modifier = Modifier.fillMaxWidth(),
