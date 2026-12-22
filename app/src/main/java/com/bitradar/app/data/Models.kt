@@ -76,6 +76,7 @@ data class LiveSpeedSnapshot(
     val todayTraffic: CombinedTraffic = CombinedTraffic(),
     val rxHistory: List<Long> = emptyList(),
     val txHistory: List<Long> = emptyList(),
+    val intervalSeconds: Int = 1,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -108,6 +109,12 @@ data class TestServer(
     val id: String,
     val nameFa: String,
     val nameEn: String,
+    val countryFa: String,
+    val countryEn: String,
+    val cityFa: String,
+    val cityEn: String,
+    val lat: Double,
+    val lon: Double,
     val isIran: Boolean,
     val pingHost: String,
     val pingPort: Int,
@@ -127,6 +134,11 @@ data class SpeedTestState(
     val isRunning: Boolean = false,
     val stageLabel: String = "",
     val activeServerName: String = "",
+    val serverCountry: String = "",
+    val serverCity: String = "",
+    val userIsp: String = "",
+    val userLocation: String = "",
+    val distanceKm: Int? = null,
     val progress: Float = 0f,
     val pingMs: Double = 0.0,
     val jitterMs: Double = 0.0,
