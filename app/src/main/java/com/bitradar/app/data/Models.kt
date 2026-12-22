@@ -17,7 +17,7 @@ enum class DisplayUnit {
 
 enum class NetworkFilter { ALL, WIFI, MOBILE }
 
-enum class TimeRange { HOURLY, DAILY, WEEKLY, MONTHLY }
+enum class TimeRange { HOURLY, TODAY, DAILY, WEEKLY, MONTHLY }
 
 enum class ManualPeriod { SINCE_RESET, ONE_HOUR, ONE_DAY, ONE_WEEK, ONE_MONTH }
 
@@ -74,6 +74,8 @@ data class LiveSpeedSnapshot(
     val activeNetwork: NetworkFilter = NetworkFilter.ALL,
     val isVpnActive: Boolean = false,
     val todayTraffic: CombinedTraffic = CombinedTraffic(),
+    val rxHistory: List<Long> = emptyList(),
+    val txHistory: List<Long> = emptyList(),
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -117,13 +119,14 @@ data class SpeedTestConfig(
     val mode: SpeedTestMode = SpeedTestMode.BOTH,
     val sizeMb: Int = 50,
     val connections: Int = 4,
-    val serverId: String = "cf_global",
+    val serverId: String = "auto_iran",
     val customHost: String = "8.8.8.8"
 )
 
 data class SpeedTestState(
     val isRunning: Boolean = false,
     val stageLabel: String = "",
+    val activeServerName: String = "",
     val progress: Float = 0f,
     val pingMs: Double = 0.0,
     val jitterMs: Double = 0.0,
@@ -147,6 +150,8 @@ data class WifiSignalState(
 )
 
 data class CellularSignalState(
+    val simSlot: Int = 1,
+    val subscriptionId: Int = -1,
     val isAvailable: Boolean = false,
     val operatorName: String = "",
     val networkType: String = "",
