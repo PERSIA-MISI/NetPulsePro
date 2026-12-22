@@ -7,6 +7,10 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.telephony.CellIdentityGsm
+import android.telephony.CellIdentityLte
+import android.telephony.CellIdentityNr
+import android.telephony.CellIdentityWcdma
 import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
@@ -16,20 +20,20 @@ import android.telephony.CellSignalStrengthGsm
 import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
 import android.telephony.CellSignalStrengthWcdma
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import com.bitradar.app.data.CellularSignalState
 import com.bitradar.app.data.WifiSignalState
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class SignalRadarEngine(private val context: Context) {
 
-    @Volatile
-    private var cachedLiveCells: List<CellInfo> = emptyList()
-
-    @Volatile
-    private var lastCellRefreshReqMs: Long = 0L
+    private val cachedCellsBySub = ConcurrentHashMap<Int, List<CellInfo>>()
+    private val lastRefreshBySub = ConcurrentHashMap<Int, Long>()
 
     @Suppress("DEPRECATION")
     fun readWifiSignal(previousHistory: List<Int>): WifiSignalState {
@@ -67,26 +71,105 @@ class SignalRadarEngine(private val context: Context) {
         )
     }
 
+    /**
+     * خواندن همزمان مشخصات آنتن هر دو سیم کارت فعال گوشی (در اندروید 7 به بالا به شکل مجزا برای هر سیم کارت)
+     */
     @Suppress("MissingPermission", "DEPRECATION")
-    fun readCellularSignal(previousHistory: List<Int>): CellularSignalState {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            ?: return CellularSignalState()
+    fun readAllCellularSignals(previousHistoryBySlot: Map<Int, List<Int>>): List<CellularSignalState> {
+        val baseTm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return emptyList()
 
-        val operator = runCatching { tm.networkOperatorName }.getOrDefault("").ifBlank { "SIM" }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && PermissionHelper.hasPhoneStatePermission(context)) {
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            val subs: List<SubscriptionInfo> = runCatching {
+                subMgr?.activeSubscriptionInfoList?.sortedBy { it.simSlotIndex } ?: emptyList()
+            }.getOrDefault(emptyList())
+
+            if (subs.isNotEmpty()) {
+                val allModemCells = if (PermissionHelper.hasLocationPermission(context)) {
+                    runCatching { baseTm.allCellInfo ?: emptyList() }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+
+                return subs.map { sub ->
+                    val slotNum = (sub.simSlotIndex + 1).coerceAtLeast(1)
+                    val subId = sub.subscriptionId
+                    val subTm = runCatching { baseTm.createForSubscriptionId(subId) }.getOrDefault(baseTm)
+                    val carrier = sub.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                        ?: runCatching { subTm.networkOperatorName }.getOrDefault("").ifBlank { "SIM $slotNum" }
+                    val targetMcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        sub.mccString
+                    } else {
+                        sub.mcc.takeIf { it > 0 }?.toString()
+                    }
+                    val targetMnc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        sub.mncString
+                    } else {
+                        sub.mnc.takeIf { it > 0 }?.toString()
+                    }
+
+                    readSingleSimSignal(
+                        tm = subTm,
+                        cacheKey = subId,
+                        simSlot = slotNum,
+                        subId = subId,
+                        operatorOverride = carrier,
+                        targetMcc = targetMcc,
+                        targetMnc = targetMnc,
+                        fallbackAllCells = allModemCells,
+                        previousHistory = previousHistoryBySlot[slotNum] ?: emptyList()
+                    )
+                }
+            }
+        }
+
+        val single = readSingleSimSignal(
+            tm = baseTm,
+            cacheKey = -1,
+            simSlot = 1,
+            subId = -1,
+            operatorOverride = null,
+            targetMcc = null,
+            targetMnc = null,
+            fallbackAllCells = emptyList(),
+            previousHistory = previousHistoryBySlot[1] ?: emptyList()
+        )
+        return listOf(single)
+    }
+
+    fun readCellularSignal(previousHistory: List<Int>): CellularSignalState {
+        return readAllCellularSignals(mapOf(1 to previousHistory)).firstOrNull() ?: CellularSignalState()
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun readSingleSimSignal(
+        tm: TelephonyManager,
+        cacheKey: Int,
+        simSlot: Int,
+        subId: Int,
+        operatorOverride: String?,
+        targetMcc: String?,
+        targetMnc: String?,
+        fallbackAllCells: List<CellInfo>,
+        previousHistory: List<Int>
+    ): CellularSignalState {
+        val operator = operatorOverride
+            ?: runCatching { tm.networkOperatorName }.getOrDefault("").ifBlank { "SIM $simSlot" }
         val genLabel = resolveNetworkGen(tm)
 
-        // درخواست تازه سازی زنده اطلاعات سلول شبکه روی اندروید 10 به بالا
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.hasLocationPermission(context)) {
             val now = System.currentTimeMillis()
-            if (now - lastCellRefreshReqMs >= 1500L) {
-                lastCellRefreshReqMs = now
+            val lastReq = lastRefreshBySub[cacheKey] ?: 0L
+            if (now - lastReq >= 1500L) {
+                lastRefreshBySub[cacheKey] = now
                 runCatching {
                     tm.requestCellInfoUpdate(
                         context.mainExecutor,
                         object : TelephonyManager.CellInfoCallback() {
                             override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
                                 if (cellInfo.isNotEmpty()) {
-                                    cachedLiveCells = cellInfo.toList()
+                                    cachedCellsBySub[cacheKey] = cellInfo.toList()
                                 }
                             }
                         }
@@ -110,7 +193,7 @@ class SignalRadarEngine(private val context: Context) {
         var isLteOrNr = false
         var found = false
 
-        // ۱- استخراج مستقیم از SignalStrength هسته (حتی اگر GPS خاموش باشد مقادیر RSRP/RSRQ/SINR/RSSI را می دهد)
+        // ۱- استخراج مستقیم از SignalStrength مخصوص همان سیم کارت
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val strength = tm.signalStrength
@@ -163,11 +246,29 @@ class SignalRadarEngine(private val context: Context) {
             }
         }
 
-        // ۲- تکمیل جزئیات دکل (PCI، TAC، شناسه دکل، باند فرکانسی) از لیست سلول های زنده
+        // ۲- تکمیل اطلاعات دکل و تطبیق دقیق با MCC/MNC همان سیم کارت در گوشی های دو سیم کارته
         if (PermissionHelper.hasLocationPermission(context)) {
             runCatching {
-                val cells = cachedLiveCells.ifEmpty { tm.allCellInfo ?: emptyList() }
-                val registered = cells.firstOrNull { it.isRegistered } ?: cells.firstOrNull()
+                val ownCells = cachedCellsBySub[cacheKey]
+                    ?: runCatching { tm.allCellInfo ?: emptyList() }.getOrDefault(emptyList())
+                val candidatePool = if (ownCells.isNotEmpty()) ownCells else fallbackAllCells
+
+                val matchedByOperator = if (!targetMcc.isNullOrBlank() && !targetMnc.isNullOrBlank()) {
+                    candidatePool.filter { cellMatchesOperator(it, targetMcc, targetMnc) }
+                } else {
+                    emptyList()
+                }
+                val finalPool = matchedByOperator.ifEmpty {
+                    // اگر لیست برای سیم کارت دوم با سیم کارت اول مشترک بود، بر اساس ترتیب اسلات جدا می شود
+                    val registeredList = candidatePool.filter { it.isRegistered }
+                    if (registeredList.size >= 2 && simSlot in 1..registeredList.size) {
+                        listOf(registeredList[simSlot - 1])
+                    } else {
+                        candidatePool
+                    }
+                }
+
+                val registered = finalPool.firstOrNull { it.isRegistered } ?: finalPool.firstOrNull()
                 if (registered != null) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && registered is CellInfoNr) {
                         isLteOrNr = true
@@ -182,7 +283,7 @@ class SignalRadarEngine(private val context: Context) {
                             if (rsrq == null) rsrq = ss.ssRsrq.takeIf { it in -34..3 }
                             if (sinr == null) sinr = ss.ssSinr.takeIf { it in -23..40 }
                         }
-                        val id = registered.cellIdentity as? android.telephony.CellIdentityNr
+                        val id = registered.cellIdentity as? CellIdentityNr
                         if (id != null) {
                             pci = id.pci.takeIf { it in 0..1007 }
                             tac = id.tac.takeIf { it in 0..16777215 }
@@ -252,6 +353,8 @@ class SignalRadarEngine(private val context: Context) {
 
         if (!found) {
             return CellularSignalState(
+                simSlot = simSlot,
+                subscriptionId = subId,
                 isAvailable = false,
                 operatorName = operator,
                 networkType = genLabel,
@@ -267,6 +370,8 @@ class SignalRadarEngine(private val context: Context) {
         val updatedHistory = (previousHistory + quality).takeLast(30)
 
         return CellularSignalState(
+            simSlot = simSlot,
+            subscriptionId = subId,
             isAvailable = true,
             operatorName = operator,
             networkType = genLabel,
@@ -285,6 +390,46 @@ class SignalRadarEngine(private val context: Context) {
             bandName = bandName,
             signalBars = bars
         )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun cellMatchesOperator(cell: CellInfo, targetMcc: String, targetMnc: String): Boolean {
+        return runCatching {
+            val (mcc, mnc) = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoNr -> {
+                    val id = cell.cellIdentity as? CellIdentityNr
+                    Pair(id?.mccString, id?.mncString)
+                }
+                cell is CellInfoLte -> {
+                    val id: CellIdentityLte = cell.cellIdentity
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        Pair(id.mccString, id.mncString)
+                    } else {
+                        Pair(id.mcc.takeIf { it > 0 }?.toString(), id.mnc.takeIf { it > 0 }?.toString())
+                    }
+                }
+                cell is CellInfoWcdma -> {
+                    val id: CellIdentityWcdma = cell.cellIdentity
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        Pair(id.mccString, id.mncString)
+                    } else {
+                        Pair(id.mcc.takeIf { it > 0 }?.toString(), id.mnc.takeIf { it > 0 }?.toString())
+                    }
+                }
+                cell is CellInfoGsm -> {
+                    val id: CellIdentityGsm = cell.cellIdentity
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        Pair(id.mccString, id.mncString)
+                    } else {
+                        Pair(id.mcc.takeIf { it > 0 }?.toString(), id.mnc.takeIf { it > 0 }?.toString())
+                    }
+                }
+                else -> Pair(null, null)
+            }
+            if (mcc.isNullOrBlank() || mnc.isNullOrBlank()) return false
+            mcc.trimStart('0') == targetMcc.trimStart('0') &&
+                mnc.trimStart('0') == targetMnc.trimStart('0')
+        }.getOrDefault(false)
     }
 
     private fun earfcnToLteBand(earfcn: Int): String = when (earfcn) {
