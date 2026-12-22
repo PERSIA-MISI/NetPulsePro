@@ -2,6 +2,8 @@ package com.bitradar.app.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.core.SignalRadarEngine
@@ -68,13 +71,19 @@ fun RadarScreen(
 
     var selectedSubTab by remember { mutableIntStateOf(0) }
     var wifiState by remember { mutableStateOf(WifiSignalState()) }
-    var cellState by remember { mutableStateOf(CellularSignalState()) }
+    var simList by remember { mutableStateOf<List<CellularSignalState>>(emptyList()) }
+    var selectedSimSlot by remember { mutableIntStateOf(1) }
     var audioSonarEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
             wifiState = radarEngine.readWifiSignal(wifiState.history)
-            cellState = radarEngine.readCellularSignal(cellState.history)
+            val prevHistoryMap = simList.associate { it.simSlot to it.history }
+            val updatedSims = radarEngine.readAllCellularSignals(prevHistoryMap)
+            simList = updatedSims
+            if (updatedSims.isNotEmpty() && updatedSims.none { it.simSlot == selectedSimSlot }) {
+                selectedSimSlot = updatedSims.first().simSlot
+            }
             delay(900L)
         }
     }
@@ -130,9 +139,9 @@ fun RadarScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = if (isFa) {
-                            "برای نمایش دقیق نام وای‌فای، کانال، باند فرکانسی و اطلاعات دکل آنتن موبایل، دسترسی موقعیت و وضعیت تلفن را تایید کنید (و لوکیشن گوشی روشن باشد)."
+                            "برای نمایش مشخصات هر دو سیم‌کارت، نام وای‌فای، کانال و اطلاعات دکل آنتن، دسترسی موقعیت و وضعیت تلفن را تایید کنید."
                         } else {
-                            "Grant Location & Phone permissions (and enable GPS) for full Wi-Fi channel and Cellular tower metrics."
+                            "Grant Location & Phone permissions for Dual-SIM antenna details, Wi-Fi channel, and cell tower info."
                         },
                         color = p.textPrimary,
                         fontSize = 12.sp
@@ -156,10 +165,12 @@ fun RadarScreen(
                 onToggleAudio = { audioSonarEnabled = it }
             )
         } else {
-            CellularRadarSection(
+            DualSimCellularSection(
                 strings = strings,
                 isFa = isFa,
-                state = cellState
+                simList = simList,
+                selectedSimSlot = selectedSimSlot,
+                onSelectSim = { selectedSimSlot = it }
             )
         }
 
@@ -276,14 +287,83 @@ private fun WifiRadarSection(
 }
 
 @Composable
-private fun CellularRadarSection(
+private fun DualSimCellularSection(
     strings: AppStrings,
     isFa: Boolean,
-    state: CellularSignalState
+    simList: List<CellularSignalState>,
+    selectedSimSlot: Int,
+    onSelectSim: (Int) -> Unit
 ) {
     val p = LocalGlassPalette.current
-    val qualityColor = signalQualityColor(state.qualityPercent, p.success, p.primary, p.warning, p.danger)
-    val qualityLabel = signalQualityLabel(state.qualityPercent, strings)
+    val activeState = simList.firstOrNull { it.simSlot == selectedSimSlot }
+        ?: simList.firstOrNull()
+        ?: CellularSignalState()
+
+    // نمایش همزمان وضعیت هر دو سیم کارت و امکان انتخاب سریع هرکدام
+    if (simList.size >= 2) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            simList.forEach { sim ->
+                val isSel = sim.simSlot == activeState.simSlot
+                val simColor = signalQualityColor(sim.qualityPercent, p.success, p.primary, p.warning, p.danger)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (isSel) simColor.copy(alpha = if (p.isDark) 0.24f else 0.16f) else p.glassSurface
+                        )
+                        .border(
+                            width = if (isSel) 1.5.dp else 1.dp,
+                            color = if (isSel) simColor else p.glassBorder.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .clickable { onSelectSim(sim.simSlot) }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isFa) "سیم‌کارت ${sim.simSlot}" else "SIM ${sim.simSlot}",
+                            color = simColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (sim.isAvailable) "\u200E${sim.qualityPercent}%" else "--",
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = sim.operatorName.ifBlank { "SIM ${sim.simSlot}" },
+                        color = p.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (sim.isAvailable) "\u200E${sim.networkType} • ${sim.rsrpDbm} dBm" else strings.notConnected,
+                        color = p.textSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+
+    val qualityColor = signalQualityColor(activeState.qualityPercent, p.success, p.primary, p.warning, p.danger)
+    val qualityLabel = signalQualityLabel(activeState.qualityPercent, strings)
 
     GlassCard(accentColor = qualityColor) {
         Column(
@@ -296,17 +376,20 @@ private fun CellularRadarSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
+                    val simPrefix = if (isFa) "سیم‌کارت ${activeState.simSlot} • " else "SIM ${activeState.simSlot} • "
                     Text(
-                        text = state.operatorName.ifBlank { strings.operator },
+                        text = "$simPrefix${activeState.operatorName.ifBlank { strings.operator }}",
                         color = p.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val sub = buildString {
-                        append("${strings.networkGen}: \u200E${state.networkType}")
-                        if (state.bandName.isNotBlank()) {
-                            append("  •  \u200E${state.bandName}")
+                        append("${strings.networkGen}: \u200E${activeState.networkType}")
+                        if (activeState.bandName.isNotBlank()) {
+                            append("  •  \u200E${activeState.bandName}")
                         }
                     }
                     Text(
@@ -317,12 +400,12 @@ private fun CellularRadarSection(
                 }
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     GlassBadge(
-                        text = if (state.isAvailable) qualityLabel else strings.notConnected,
-                        color = if (state.isAvailable) qualityColor else p.textSecondary
+                        text = if (activeState.isAvailable) qualityLabel else strings.notConnected,
+                        color = if (activeState.isAvailable) qualityColor else p.textSecondary
                     )
-                    if (state.isAvailable) {
+                    if (activeState.isAvailable) {
                         Text(
-                            text = if (isFa) "سطح آنتن: \u200E${state.signalBars}/4" else "Bars: ${state.signalBars}/4",
+                            text = if (isFa) "سطح آنتن: \u200E${activeState.signalBars}/4" else "Bars: ${activeState.signalBars}/4",
                             color = p.textSecondary,
                             fontSize = 10.sp
                         )
@@ -331,50 +414,48 @@ private fun CellularRadarSection(
             }
 
             SignalGaugeRing(
-                qualityPercent = if (state.isAvailable) state.qualityPercent else 0,
-                dbmText = if (state.isAvailable) "\u200E${state.rsrpDbm} dBm" else "-- dBm",
+                qualityPercent = if (activeState.isAvailable) activeState.qualityPercent else 0,
+                dbmText = if (activeState.isAvailable) "\u200E${activeState.rsrpDbm} dBm" else "-- dBm",
                 ringColor = qualityColor
             )
         }
     }
 
-    // شاخص های تخصصی کیفیت سیگنال موبایل (6 شاخص کامل)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MetricInfoCard("RSRP", if (state.isAvailable) "\u200E${state.rsrpDbm} dBm" else "--", p.primary, Modifier.weight(1f))
-        MetricInfoCard("RSRQ", state.rsrqDb?.let { "\u200E$it dB" } ?: "--", p.secondary, Modifier.weight(1f))
-        MetricInfoCard("SINR", state.sinrDb?.let { "\u200E$it dB" } ?: "--", p.success, Modifier.weight(1f))
+        MetricInfoCard("RSRP", if (activeState.isAvailable) "\u200E${activeState.rsrpDbm} dBm" else "--", p.primary, Modifier.weight(1f))
+        MetricInfoCard("RSRQ", activeState.rsrqDb?.let { "\u200E$it dB" } ?: "--", p.secondary, Modifier.weight(1f))
+        MetricInfoCard("SINR", activeState.sinrDb?.let { "\u200E$it dB" } ?: "--", p.success, Modifier.weight(1f))
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MetricInfoCard("RSSI", state.rssiDbm?.let { "\u200E$it dBm" } ?: "--", p.primary, Modifier.weight(1f))
-        MetricInfoCard("ASU", if (state.isAvailable) "\u200E${state.asuLevel}" else "--", p.warning, Modifier.weight(1f))
-        MetricInfoCard("CQI", state.cqi?.let { "\u200E$it" } ?: "--", p.secondary, Modifier.weight(1f))
+        MetricInfoCard("RSSI", activeState.rssiDbm?.let { "\u200E$it dBm" } ?: "--", p.primary, Modifier.weight(1f))
+        MetricInfoCard("ASU", if (activeState.isAvailable) "\u200E${activeState.asuLevel}" else "--", p.warning, Modifier.weight(1f))
+        MetricInfoCard("CQI", activeState.cqi?.let { "\u200E$it" } ?: "--", p.secondary, Modifier.weight(1f))
     }
 
-    // اطلاعات مهندسی دکل مخابراتی
     GlassCard {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = if (isFa) "اطلاعات فنی دکل و فرکانس متصل" else "Connected Cell Tower Info",
+                text = if (isFa) "اطلاعات فنی دکل و فرکانس سیم‌کارت ${activeState.simSlot}" else "Cell Tower Info (SIM ${activeState.simSlot})",
                 color = p.primary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
             TowerInfoRow(
                 label = if (isFa) "باند فرکانسی" else "Band",
-                value = state.bandName.ifBlank { "--" }
+                value = activeState.bandName.ifBlank { "--" }
             )
-            TowerInfoRow("PCI / PSC", state.pci?.toString() ?: "--")
-            TowerInfoRow("TAC / LAC", state.tac?.toString() ?: "--")
-            TowerInfoRow("Cell ID (CI)", state.cellId?.toString() ?: "--")
-            TowerInfoRow("EARFCN / ARFCN", state.earfcn?.toString() ?: "--")
+            TowerInfoRow("PCI / PSC", activeState.pci?.toString() ?: "--")
+            TowerInfoRow("TAC / LAC", activeState.tac?.toString() ?: "--")
+            TowerInfoRow("Cell ID (CI)", activeState.cellId?.toString() ?: "--")
+            TowerInfoRow("EARFCN / ARFCN", activeState.earfcn?.toString() ?: "--")
 
-            if (state.pci == null && state.cellId == null) {
+            if (activeState.pci == null && activeState.cellId == null) {
                 Text(
                     text = if (isFa) {
                         "نکته: برای نمایش شناسه دکل، PCI و باند فرکانسی در اندروید، روشن بودن لوکیشن (GPS) گوشی الزامی است."
@@ -389,9 +470,9 @@ private fun CellularRadarSection(
     }
 
     SignalLiveWaveCard(
-        title = if (isFa) "نمودار زنده کیفیت آنتن دیتای موبایل" else "Live Mobile Signal Waveform",
-        history = state.history,
-        currentPercent = if (state.isAvailable) state.qualityPercent else 0,
+        title = if (isFa) "نمودار زنده کیفیت آنتن سیم‌کارت ${activeState.simSlot}" else "Live Mobile Signal Waveform (SIM ${activeState.simSlot})",
+        history = activeState.history,
+        currentPercent = if (activeState.isAvailable) activeState.qualityPercent else 0,
         lineColor = qualityColor
     )
 }
