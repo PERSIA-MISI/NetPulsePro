@@ -1,5 +1,8 @@
 package com.bitradar.app.ui.screens
 
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RectF as AndroidRectF
+import android.graphics.Typeface as AndroidTypeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +45,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -163,62 +168,14 @@ fun CoreMonitorScreen(
             }
         }
 
-        // کارت سرعت لحظه ای شبکه به همراه نمودار نبض زنده (نوار قلب سبز دانلود و نارنجی آپلود)
-        GlassCard(accentColor = p.primary) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.liveSpeed,
-                        color = p.textSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val netBadge = when (liveSnapshot.activeNetwork) {
-                            NetworkFilter.WIFI -> strings.wifi
-                            NetworkFilter.MOBILE -> strings.mobile
-                            NetworkFilter.ALL -> strings.both
-                        }
-                        GlassBadge(text = netBadge, color = p.primary)
-                        GlassBadge(
-                            text = if (liveSnapshot.isVpnActive) strings.vpnActive else strings.directConnection,
-                            color = if (liveSnapshot.isVpnActive) p.success else p.textSecondary
-                        )
-                    }
-                }
+        // کارت سرعت لحظه ای و گراف ضربانی با محورهای X/Y و نمایش عدد پیک
+        LiveSpeedAndPulseCard(
+            strings = strings,
+            lang = lang,
+            speedUnit = speedUnit,
+            liveSnapshot = liveSnapshot
+        )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SpeedMetricBox(
-                        title = "↓ ${strings.download}",
-                        value = UnitFormatter.formatBytes(liveSnapshot.rxBytesPerSec, speedUnit, lang, isSpeed = true),
-                        accent = PulseDownloadGreen,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SpeedMetricBox(
-                        title = "↑ ${strings.upload}",
-                        value = UnitFormatter.formatBytes(liveSnapshot.txBytesPerSec, speedUnit, lang, isSpeed = true),
-                        accent = PulseUploadOrange,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // نمودار نبض زنده شبیه نوار قلب با ارتفاع جمع و جور (دانلود سبز، آپلود نارنجی)
-                EcgLivePulseChart(
-                    rxHistory = liveSnapshot.rxHistory,
-                    txHistory = liveSnapshot.txHistory,
-                    strings = strings
-                )
-            }
-        }
-
-        // انتخاب بازه زمانی هسته (شامل امروز از 00:00)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -313,143 +270,12 @@ fun CoreMonitorScreen(
 }
 
 @Composable
-private fun EcgLivePulseChart(
-    rxHistory: List<Long>,
-    txHistory: List<Long>,
-    strings: AppStrings
-) {
-    val p = LocalGlassPalette.current
-    val rxList = remember(rxHistory) { if (rxHistory.size >= 2) rxHistory else List(24) { 0L } }
-    val txList = remember(txHistory) { if (txHistory.size >= 2) txHistory else List(24) { 0L } }
-    val maxPeak = remember(rxList, txList) {
-        maxOf(
-            rxList.maxOrNull() ?: 0L,
-            txList.maxOrNull() ?: 0L,
-            2048L
-        ).toFloat()
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (p.isDark) Color(0x66020610) else Color(0x55FFFFFF))
-            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LegendDot(color = PulseDownloadGreen, label = "↓ ${strings.download}")
-            LegendDot(color = PulseUploadOrange, label = "↑ ${strings.upload}")
-        }
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            val padTop = 6f
-            val padBottom = 6f
-            val usableH = (h - padTop - padBottom).coerceAtLeast(10f)
-
-            // خطوط شبکه ای ظریف پس زمینه (شبیه مانیتور نوار قلب)
-            for (r in 0..2) {
-                val y = padTop + usableH * (r / 2f)
-                drawLine(
-                    color = p.glassBorder.copy(alpha = 0.22f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
-            }
-            for (c in 1..5) {
-                val x = w * (c / 6f)
-                drawLine(
-                    color = p.glassBorder.copy(alpha = 0.14f),
-                    start = Offset(x, 0f),
-                    end = Offset(x, h),
-                    strokeWidth = 1f
-                )
-            }
-
-            fun drawPulse(values: List<Long>, color: Color) {
-                if (values.size < 2) return
-                val stepX = w / (values.size - 1).coerceAtLeast(1)
-                val linePath = Path()
-                val fillPath = Path()
-                var lastX = 0f
-                var lastY = h - padBottom
-
-                values.forEachIndexed { i, v ->
-                    val x = i * stepX
-                    val norm = (v.toFloat() / maxPeak).coerceIn(0f, 1f)
-                    val y = (h - padBottom) - norm * usableH
-                    if (i == 0) {
-                        linePath.moveTo(x, y)
-                        fillPath.moveTo(x, h - padBottom)
-                        fillPath.lineTo(x, y)
-                    } else {
-                        val prevX = (i - 1) * stepX
-                        val prevNorm = (values[i - 1].toFloat() / maxPeak).coerceIn(0f, 1f)
-                        val prevY = (h - padBottom) - prevNorm * usableH
-                        val midX = (prevX + x) / 2f
-                        linePath.cubicTo(midX, prevY, midX, y, x, y)
-                        fillPath.cubicTo(midX, prevY, midX, y, x, y)
-                    }
-                    lastX = x
-                    lastY = y
-                }
-                fillPath.lineTo(lastX, h - padBottom)
-                fillPath.close()
-
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(color.copy(alpha = 0.26f), Color.Transparent),
-                        startY = padTop,
-                        endY = h
-                    )
-                )
-                drawPath(
-                    path = linePath,
-                    color = color,
-                    style = Stroke(
-                        width = 2.3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
-                // نقطه نبض درخشان در نوک موج
-                drawCircle(
-                    color = color.copy(alpha = 0.35f),
-                    radius = 6.dp.toPx(),
-                    center = Offset(lastX, lastY)
-                )
-                drawCircle(
-                    color = color,
-                    radius = 3.dp.toPx(),
-                    center = Offset(lastX, lastY)
-                )
-            }
-
-            // رسم موج دانلود (سبز) و موج آپلود (نارنجی)
-            drawPulse(rxList, PulseDownloadGreen)
-            drawPulse(txList, PulseUploadOrange)
-        }
-    }
-}
-
-@Composable
 fun ManualCounterScreen(
     strings: AppStrings,
     lang: AppLanguage,
     volumeUnit: DisplayUnit,
+    speedUnit: DisplayUnit,
+    liveSnapshot: LiveSpeedSnapshot,
     selectedPeriod: ManualPeriod,
     onPeriodChange: (ManualPeriod) -> Unit,
     selectedFilter: NetworkFilter,
@@ -502,6 +328,14 @@ fun ManualCounterScreen(
             trailing = {
                 GlassChip(text = "↻", selected = true, onClick = onRefresh)
             }
+        )
+
+        // گراف ضربانی زنده با محورهای X/Y و نمایش عدد پیک در بخش شمارنده دستی
+        LiveSpeedAndPulseCard(
+            strings = strings,
+            lang = lang,
+            speedUnit = speedUnit,
+            liveSnapshot = liveSnapshot
         )
 
         Row(
@@ -623,6 +457,367 @@ fun ManualCounterScreen(
 }
 
 @Composable
+private fun LiveSpeedAndPulseCard(
+    strings: AppStrings,
+    lang: AppLanguage,
+    speedUnit: DisplayUnit,
+    liveSnapshot: LiveSpeedSnapshot
+) {
+    val p = LocalGlassPalette.current
+    GlassCard(accentColor = p.primary) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.liveSpeed,
+                    color = p.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val netBadge = when (liveSnapshot.activeNetwork) {
+                        NetworkFilter.WIFI -> strings.wifi
+                        NetworkFilter.MOBILE -> strings.mobile
+                        NetworkFilter.ALL -> strings.both
+                    }
+                    GlassBadge(text = netBadge, color = p.primary)
+                    GlassBadge(
+                        text = if (liveSnapshot.isVpnActive) strings.vpnActive else strings.directConnection,
+                        color = if (liveSnapshot.isVpnActive) p.success else p.textSecondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SpeedMetricBox(
+                    title = "↓ ${strings.download}",
+                    value = UnitFormatter.formatBytes(liveSnapshot.rxBytesPerSec, speedUnit, lang, isSpeed = true),
+                    accent = PulseDownloadGreen,
+                    modifier = Modifier.weight(1f)
+                )
+                SpeedMetricBox(
+                    title = "↑ ${strings.upload}",
+                    value = UnitFormatter.formatBytes(liveSnapshot.txBytesPerSec, speedUnit, lang, isSpeed = true),
+                    accent = PulseUploadOrange,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            EcgLivePulseChart(
+                rxHistory = liveSnapshot.rxHistory,
+                txHistory = liveSnapshot.txHistory,
+                intervalSeconds = liveSnapshot.intervalSeconds,
+                speedUnit = speedUnit,
+                lang = lang,
+                strings = strings
+            )
+        }
+    }
+}
+
+/**
+ * نمودار ضربانی زنده (شبیه نوار قلب) مجهز به اعداد محور Y (سرعت)، اعداد محور X (زمان) و برچسب عددی روی قله پیک
+ */
+@Composable
+private fun EcgLivePulseChart(
+    rxHistory: List<Long>,
+    txHistory: List<Long>,
+    intervalSeconds: Int,
+    speedUnit: DisplayUnit,
+    lang: AppLanguage,
+    strings: AppStrings
+) {
+    val p = LocalGlassPalette.current
+    val isFa = lang == AppLanguage.FA
+    val rxList = remember(rxHistory) { if (rxHistory.size >= 2) rxHistory else List(24) { 0L } }
+    val txList = remember(txHistory) { if (txHistory.size >= 2) txHistory else List(24) { 0L } }
+
+    val rxPeakVal = remember(rxList) { rxList.maxOrNull() ?: 0L }
+    val txPeakVal = remember(txList) { txList.maxOrNull() ?: 0L }
+    val maxPeak = remember(rxPeakVal, txPeakVal) {
+        maxOf(rxPeakVal, txPeakVal, 1024L).toFloat()
+    }
+
+    val axisColor = p.textSecondary.toArgb()
+    val badgeBgDark = if (p.isDark) 0xDD040814.toInt() else 0xEEFFFFFF.toInt()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (p.isDark) Color(0x66020610) else Color(0x88FFFFFF))
+            .border(1.dp, p.glassBorder.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendDot(
+                color = PulseDownloadGreen,
+                label = "↓ ${strings.download} (${if (isFa) "پیک" else "Peak"}: ${shortSpeedLabel(rxPeakVal, speedUnit, lang)})"
+            )
+            LegendDot(
+                color = PulseUploadOrange,
+                label = "↑ ${strings.upload} (${if (isFa) "پیک" else "Peak"}: ${shortSpeedLabel(txPeakVal, speedUnit, lang)})"
+            )
+        }
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(102.dp)
+            ) {
+                val leftAxisW = 48.dp.toPx()
+                val rightPad = 8.dp.toPx()
+                val topPad = 18.dp.toPx()
+                val bottomAxisH = 16.dp.toPx()
+
+                val plotLeft = leftAxisW
+                val plotRight = size.width - rightPad
+                val plotW = (plotRight - plotLeft).coerceAtLeast(20f)
+                val plotTop = topPad
+                val plotBottom = size.height - bottomAxisH
+                val plotH = (plotBottom - plotTop).coerceAtLeast(20f)
+
+                val axisPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = axisColor
+                    textSize = 8.5.sp.toPx()
+                    typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
+                }
+
+                // خطوط شبکه افقی و اعداد محور Y (بیشینه، میانه، صفر)
+                val yLabels = listOf(
+                    0f to shortSpeedLabel(maxPeak.toLong(), speedUnit, lang),
+                    0.5f to shortSpeedLabel((maxPeak / 2f).toLong(), speedUnit, lang),
+                    1f to "0"
+                )
+                axisPaint.textAlign = AndroidPaint.Align.RIGHT
+                for ((frac, lbl) in yLabels) {
+                    val y = plotTop + plotH * frac
+                    drawLine(
+                        color = p.glassBorder.copy(alpha = 0.25f),
+                        start = Offset(plotLeft, y),
+                        end = Offset(plotRight, y),
+                        strokeWidth = 1f
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        lbl,
+                        plotLeft - 4.dp.toPx(),
+                        y + 3.dp.toPx(),
+                        axisPaint
+                    )
+                }
+
+                // خطوط شبکه عمودی و اعداد محور X (زمان بر حسب ثانیه یا دقیقه)
+                val totalSpanSec = ((rxList.size - 1).coerceAtLeast(1) * intervalSeconds.coerceAtLeast(1))
+                val xTicks = 3
+                axisPaint.textAlign = AndroidPaint.Align.CENTER
+                for (t in 0..xTicks) {
+                    val frac = t.toFloat() / xTicks.toFloat()
+                    val x = plotLeft + plotW * frac
+                    drawLine(
+                        color = p.glassBorder.copy(alpha = 0.16f),
+                        start = Offset(x, plotTop),
+                        end = Offset(x, plotBottom),
+                        strokeWidth = 1f
+                    )
+                    val secAgo = ((1f - frac) * totalSpanSec).toInt()
+                    val xLbl = when {
+                        t == xTicks -> if (isFa) "الان" else "Now"
+                        secAgo >= 60 -> "-${secAgo / 60}m"
+                        else -> "-${secAgo}s"
+                    }
+                    val drawX = when (t) {
+                        0 -> x + 10.dp.toPx()
+                        xTicks -> x - 10.dp.toPx()
+                        else -> x
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        xLbl,
+                        drawX,
+                        size.height - 2.dp.toPx(),
+                        axisPaint
+                    )
+                }
+
+                // محورهای اصلی L شکل (X و Y)
+                drawLine(
+                    color = p.textSecondary.copy(alpha = 0.45f),
+                    start = Offset(plotLeft, plotTop),
+                    end = Offset(plotLeft, plotBottom),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+                drawLine(
+                    color = p.textSecondary.copy(alpha = 0.45f),
+                    start = Offset(plotLeft, plotBottom),
+                    end = Offset(plotRight, plotBottom),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+
+                fun drawPulseWave(values: List<Long>, color: Color, drawPeakTag: Boolean, yShiftUp: Boolean) {
+                    if (values.size < 2) return
+                    val stepX = plotW / (values.size - 1).coerceAtLeast(1)
+                    val linePath = Path()
+                    val fillPath = Path()
+                    var lastX = plotLeft
+                    var lastY = plotBottom
+                    var peakIdx = -1
+                    var peakVal = 0L
+                    var peakX = plotLeft
+                    var peakY = plotBottom
+
+                    values.forEachIndexed { i, v ->
+                        val x = plotLeft + i * stepX
+                        val norm = (v.toFloat() / maxPeak).coerceIn(0f, 1f)
+                        val y = plotBottom - norm * plotH
+                        if (v > peakVal) {
+                            peakVal = v
+                            peakIdx = i
+                            peakX = x
+                            peakY = y
+                        }
+                        if (i == 0) {
+                            linePath.moveTo(x, y)
+                            fillPath.moveTo(x, plotBottom)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            val prevX = plotLeft + (i - 1) * stepX
+                            val prevNorm = (values[i - 1].toFloat() / maxPeak).coerceIn(0f, 1f)
+                            val prevY = plotBottom - prevNorm * plotH
+                            val midX = (prevX + x) / 2f
+                            linePath.cubicTo(midX, prevY, midX, y, x, y)
+                            fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                        }
+                        lastX = x
+                        lastY = y
+                    }
+                    fillPath.lineTo(lastX, plotBottom)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(color.copy(alpha = 0.24f), Color.Transparent),
+                            startY = plotTop,
+                            endY = plotBottom
+                        )
+                    )
+                    drawPath(
+                        path = linePath,
+                        color = color,
+                        style = Stroke(
+                            width = 2.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+
+                    // نقطه زنده در انتهای موج
+                    drawCircle(color = color.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = Offset(lastX, lastY))
+                    drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(lastX, lastY))
+
+                    // نمایش دایره و عدد دقیق روی نوک نقطه پیک
+                    if (drawPeakTag && peakIdx >= 0 && peakVal > 0L) {
+                        drawCircle(color = Color.White, radius = 3.8.dp.toPx(), center = Offset(peakX, peakY))
+                        drawCircle(color = color, radius = 2.4.dp.toPx(), center = Offset(peakX, peakY))
+
+                        val tagText = shortSpeedLabel(peakVal, speedUnit, lang)
+                        val tagPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                            this.color = color.toArgb()
+                            textSize = 8.5.sp.toPx()
+                            typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
+                            textAlign = AndroidPaint.Align.CENTER
+                        }
+                        val txtW = tagPaint.measureText(tagText)
+                        val padH = 4.dp.toPx()
+                        val boxW = txtW + padH * 2f
+                        val boxH = 13.dp.toPx()
+                        val clampedCenterX = peakX.coerceIn(plotLeft + boxW / 2f, plotRight - boxW / 2f)
+                        val boxBottom = (if (yShiftUp) peakY - 4.dp.toPx() else peakY + boxH + 4.dp.toPx())
+                            .coerceIn(boxH + 1f, plotBottom - 2f)
+                        val boxTop = boxBottom - boxH
+
+                        val bgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                            this.color = badgeBgDark
+                            style = AndroidPaint.Style.FILL
+                        }
+                        val borderPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                            this.color = color.toArgb()
+                            style = AndroidPaint.Style.STROKE
+                            strokeWidth = 1.dp.toPx()
+                        }
+                        val rect = AndroidRectF(
+                            clampedCenterX - boxW / 2f,
+                            boxTop,
+                            clampedCenterX + boxW / 2f,
+                            boxBottom
+                        )
+                        drawContext.canvas.nativeCanvas.drawRoundRect(rect, 5.dp.toPx(), 5.dp.toPx(), bgPaint)
+                        drawContext.canvas.nativeCanvas.drawRoundRect(rect, 5.dp.toPx(), 5.dp.toPx(), borderPaint)
+                        drawContext.canvas.nativeCanvas.drawText(
+                            tagText,
+                            clampedCenterX,
+                            boxBottom - 3.dp.toPx(),
+                            tagPaint
+                        )
+                    }
+                }
+
+                drawPulseWave(rxList, PulseDownloadGreen, drawPeakTag = true, yShiftUp = true)
+                drawPulseWave(txList, PulseUploadOrange, drawPeakTag = txPeakVal > 0L && txPeakVal != rxPeakVal, yShiftUp = rxPeakVal <= 0L)
+            }
+        }
+    }
+}
+
+private fun shortSpeedLabel(bps: Long, unit: DisplayUnit, lang: AppLanguage): String {
+    val safe = bps.coerceAtLeast(0L).toDouble()
+    val isFa = lang == AppLanguage.FA
+    val (v, u) = when (unit) {
+        DisplayUnit.KILOBIT -> Pair((safe * 8.0) / 1000.0, if (isFa) "ک.بت" else "Kb")
+        DisplayUnit.KILOBYTE -> Pair(safe / 1024.0, if (isFa) "ک.ب" else "KB")
+        DisplayUnit.MEGABIT -> Pair((safe * 8.0) / 1_000_000.0, if (isFa) "م.بت" else "Mb")
+        DisplayUnit.MEGABYTE -> Pair(safe / (1024.0 * 1024.0), if (isFa) "م.ب" else "MB")
+        DisplayUnit.GIGABIT -> Pair((safe * 8.0) / 1_000_000_000.0, if (isFa) "گ.بت" else "Gb")
+        DisplayUnit.GIGABYTE -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (isFa) "گ.ب" else "GB")
+        DisplayUnit.AUTO_BIT -> {
+            val bits = safe * 8.0
+            when {
+                bits >= 1_000_000_000.0 -> Pair(bits / 1_000_000_000.0, if (isFa) "گ.بت" else "Gb")
+                bits >= 1_000_000.0 -> Pair(bits / 1_000_000.0, if (isFa) "م.بت" else "Mb")
+                bits >= 1000.0 -> Pair(bits / 1000.0, if (isFa) "ک.بت" else "Kb")
+                else -> Pair(bits, "b")
+            }
+        }
+        DisplayUnit.AUTO_BYTE -> {
+            when {
+                safe >= 1024.0 * 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0 * 1024.0), if (isFa) "گ.ب" else "GB")
+                safe >= 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0), if (isFa) "م.ب" else "MB")
+                safe >= 1024.0 -> Pair(safe / 1024.0, if (isFa) "ک.ب" else "KB")
+                else -> Pair(safe, "B")
+            }
+        }
+    }
+    val num = when {
+        v >= 100.0 -> String.format(Locale.US, "%.0f", v)
+        v >= 10.0 -> String.format(Locale.US, "%.0f", v)
+        v >= 0.1 -> String.format(Locale.US, "%.1f", v)
+        else -> "0"
+    }
+    return "$num $u"
+}
+
+@Composable
 private fun SpeedMetricBox(
     title: String,
     value: String,
@@ -633,7 +828,7 @@ private fun SpeedMetricBox(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.10f))
+            .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.12f))
             .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -781,7 +976,6 @@ private fun StackedUsageBarChartCard(
             if (found >= 0) {
                 found
             } else {
-                // انتخاب خودکار آخرین ساعت یا روز غیرصفر (یا آخرین ستون)
                 val now = System.currentTimeMillis()
                 val lastPast = points.indexOfLast { it.hourStartMillis <= now }
                 if (lastPast >= 0) lastPast else points.lastIndex
@@ -874,7 +1068,6 @@ private fun StackedUsageBarChartCard(
 
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val maxVal = points.maxOf { it.totalFor(filter) }.coerceAtLeast(1L).toFloat()
-                    // دریافت کننده لمس یکپارچه روی تمام ارتفاع نمودار (بدون تداخل با اسکرول عمودی)
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -916,10 +1109,9 @@ private fun StackedUsageBarChartCard(
                         val topPad = 10f
                         val availH = size.height - topPad
 
-                        // هایلایت ستون انتخاب شده از بالا تا پایین برای تشخیص راحت تر
                         val selLeft = safeIdx * slotWidth
                         drawRoundRect(
-                            color = Color.White.copy(alpha = if (p.isDark) 0.08f else 0.25f),
+                            color = if (p.isDark) Color.White.copy(alpha = 0.08f) else p.primary.copy(alpha = 0.14f),
                             topLeft = Offset(selLeft, 0f),
                             size = Size(slotWidth, size.height),
                             cornerRadius = CornerRadius(6f, 6f)
@@ -945,7 +1137,7 @@ private fun StackedUsageBarChartCard(
                             if (tot <= 0f) {
                                 val minH = 5f
                                 drawRoundRect(
-                                    color = if (isSel) Color.White.copy(alpha = 0.85f) else p.glassSurfaceStrong,
+                                    color = if (isSel) p.primary else p.glassSurfaceStrong,
                                     topLeft = Offset(left, size.height - minH),
                                     size = Size(barWidth, minH),
                                     cornerRadius = CornerRadius(4f, 4f)
@@ -984,7 +1176,7 @@ private fun StackedUsageBarChartCard(
 
                                 if (isSel) {
                                     drawRoundRect(
-                                        color = Color.White,
+                                        color = if (p.isDark) Color.White else p.textPrimary,
                                         topLeft = Offset(left - 1.5f, topY - 1.5f),
                                         size = Size(barWidth + 3f, rxH + txH + 3f),
                                         cornerRadius = CornerRadius(6f, 6f),
@@ -1011,7 +1203,7 @@ private fun StackedUsageBarChartCard(
                                     )
                                     .border(
                                         1.dp,
-                                        if (active) Color.White.copy(alpha = 0.85f) else Color.Transparent,
+                                        if (active) ChartDownloadPurple else Color.Transparent,
                                         RoundedCornerShape(8.dp)
                                     )
                                     .clickable { selectedSlotMillis = pt.hourStartMillis }
@@ -1019,7 +1211,7 @@ private fun StackedUsageBarChartCard(
                             ) {
                                 Text(
                                     text = pt.hourLabel,
-                                    color = if (active) Color.White else p.textSecondary,
+                                    color = if (active) (if (p.isDark) Color.White else p.textPrimary) else p.textSecondary,
                                     fontSize = 10.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                     textAlign = TextAlign.Center
