@@ -88,7 +88,8 @@ data class AppUsageItem(
     val wifiTx: Long,
     val mobileRx: Long,
     val mobileTx: Long,
-    val isVpnApp: Boolean = false
+    val isVpnApp: Boolean = false,
+    val liveSpeedBps: Long = 0L
 ) {
     fun rxFor(filter: NetworkFilter): Long = when (filter) {
         NetworkFilter.WIFI -> wifiRx
@@ -127,7 +128,8 @@ data class SpeedTestConfig(
     val sizeMb: Int = 50,
     val connections: Int = 4,
     val serverId: String = "auto_iran",
-    val customHost: String = "8.8.8.8"
+    val customHost: String = "8.8.8.8",
+    val testUnit: DisplayUnit? = null
 )
 
 data class SpeedTestState(
@@ -159,6 +161,23 @@ data class WifiSignalState(
     val channel: Int = 0,
     val linkSpeedMbps: Int = 0,
     val history: List<Int> = emptyList()
+)
+
+data class NearbyWifiItem(
+    val ssid: String,
+    val bssid: String,
+    val isHidden: Boolean,
+    val rssiDbm: Int,
+    val qualityPercent: Int,
+    val frequencyMhz: Int,
+    val bandLabel: String,
+    val channel: Int,
+    val channelWidthMhz: Int,
+    val wifiStandard: String,
+    val securityProtocol: String,
+    val hasWps: Boolean,
+    val approxDistanceMeters: Double,
+    val isConnectedCurrent: Boolean = false
 )
 
 data class CellularSignalState(
