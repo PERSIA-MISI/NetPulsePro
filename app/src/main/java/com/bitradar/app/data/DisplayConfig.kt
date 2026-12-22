@@ -47,6 +47,17 @@ class DisplayConfigManager(context: Context) {
         Context.MODE_PRIVATE
     )
 
+    init {
+        // انتقال یکباره مکان نوار شناور از زیر دوربین به کنار ساعت (سمت راست بالا)
+        if (prefs.getInt("overlay_pos_ver", 0) < 2) {
+            prefs.edit()
+                .putInt("overlay_pos_ver", 2)
+                .putInt("overlay_right_x", DEFAULT_OVERLAY_RIGHT_X)
+                .putInt("overlay_top_y", DEFAULT_OVERLAY_TOP_Y)
+                .apply()
+        }
+    }
+
     var statusBarMode: StatusBarSpeedMode
         get() = runCatching {
             StatusBarSpeedMode.valueOf(
@@ -67,11 +78,28 @@ class DisplayConfigManager(context: Context) {
     var floatingSpeedSize: FloatingSpeedSize
         get() = runCatching {
             FloatingSpeedSize.valueOf(
-                prefs.getString("floating_size", FloatingSpeedSize.MEDIUM.name)
-                    ?: FloatingSpeedSize.MEDIUM.name
+                prefs.getString("floating_size", FloatingSpeedSize.FACTORY.name)
+                    ?: FloatingSpeedSize.FACTORY.name
             )
-        }.getOrDefault(FloatingSpeedSize.MEDIUM)
+        }.getOrDefault(FloatingSpeedSize.FACTORY)
         set(value) = prefs.edit().putString("floating_size", value.name).apply()
+
+    var floatingRightX: Int
+        get() = prefs.getInt("overlay_right_x", DEFAULT_OVERLAY_RIGHT_X)
+        set(value) = prefs.edit().putInt("overlay_right_x", value.coerceIn(0, 900)).apply()
+
+    var floatingTopY: Int
+        get() = prefs.getInt("overlay_top_y", DEFAULT_OVERLAY_TOP_Y)
+        set(value) = prefs.edit().putInt("overlay_top_y", value.coerceIn(0, 450)).apply()
+
+    fun resetFloatingToClockSide() {
+        floatingRightX = DEFAULT_OVERLAY_RIGHT_X
+        floatingTopY = DEFAULT_OVERLAY_TOP_Y
+    }
+
+    var vpnWifiDivisor: Float
+        get() = prefs.getFloat("vpn_wifi_divisor", 2.0f).coerceIn(1.0f, 3.0f)
+        set(value) = prefs.edit().putFloat("vpn_wifi_divisor", value.coerceIn(1.0f, 3.0f)).apply()
 
     var refreshInterval: RefreshInterval
         get() = runCatching {
@@ -123,6 +151,9 @@ class DisplayConfigManager(context: Context) {
     fun readWidgetManualMobile(): Long = prefs.getLong("w_manual_mobile", 0L)
 
     companion object {
+        const val DEFAULT_OVERLAY_RIGHT_X = 215
+        const val DEFAULT_OVERLAY_TOP_Y = 12
+
         fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (mode) {
