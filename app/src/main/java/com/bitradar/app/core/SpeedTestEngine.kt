@@ -57,12 +57,17 @@ private data class ColoLocation(
     val lon: Double
 )
 
+private data class HeadProbeResult(
+    val rttMs: Double,
+    val serverClosed: Boolean
+)
+
 class SpeedTestEngine {
 
     private val cancelled = AtomicBoolean(false)
 
     val servers: List<TestServer> = listOf(
-        // سرورهای داخلی ایران با مختصات دقیق دیتاسنتر
+        // سرورهای داخلی ایران
         TestServer(
             id = "ir_arvan",
             nameFa = "ایران - ابر آروان",
@@ -127,7 +132,7 @@ class SpeedTestEngine {
             downloadUrl = "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
-        // سرورهای خارجی با مختصات دقیق
+        // سرورهای خارجی (اولویت با نودهای نزدیک منطقه ای و اروپایی)
         TestServer(
             id = "cf_global",
             nameFa = "خارج - کلودفلر جهانی",
@@ -177,6 +182,22 @@ class SpeedTestEngine {
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
         TestServer(
+            id = "fr_ovh",
+            nameFa = "فرانسه - استراسبورگ",
+            nameEn = "France - Strasbourg (OVH)",
+            countryFa = "فرانسه",
+            countryEn = "France",
+            cityFa = "استراسبورگ",
+            cityEn = "Strasbourg",
+            lat = 48.5734,
+            lon = 7.7521,
+            isIran = false,
+            pingHost = "proof.ovh.net",
+            pingPort = 443,
+            downloadUrl = "https://proof.ovh.net/files/100Mb.dat",
+            uploadUrl = "https://speed.cloudflare.com/__up"
+        ),
+        TestServer(
             id = "fi_hetzner",
             nameFa = "فنلاند - هلسینکی",
             nameEn = "Finland - Helsinki",
@@ -190,22 +211,6 @@ class SpeedTestEngine {
             pingHost = "hel1-speed.hetzner.com",
             pingPort = 443,
             downloadUrl = "https://hel1-speed.hetzner.com/100MB.bin",
-            uploadUrl = "https://speed.cloudflare.com/__up"
-        ),
-        TestServer(
-            id = "us_hetzner",
-            nameFa = "آمریکا - اشبرن",
-            nameEn = "USA - Ashburn",
-            countryFa = "آمریکا",
-            countryEn = "United States",
-            cityFa = "اشبرن",
-            cityEn = "Ashburn",
-            lat = 39.0438,
-            lon = -77.4874,
-            isIran = false,
-            pingHost = "ash-speed.hetzner.com",
-            pingPort = 443,
-            downloadUrl = "https://ash-speed.hetzner.com/100MB.bin",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
         TestServer(
@@ -223,35 +228,77 @@ class SpeedTestEngine {
             pingPort = 443,
             downloadUrl = "https://sin-speed.hetzner.com/100MB.bin",
             uploadUrl = "https://speed.cloudflare.com/__up"
+        ),
+        TestServer(
+            id = "us_hetzner",
+            nameFa = "آمریکا - اشبرن",
+            nameEn = "USA - Ashburn",
+            countryFa = "آمریکا",
+            countryEn = "United States",
+            cityFa = "اشبرن",
+            cityEn = "Ashburn",
+            lat = 39.0438,
+            lon = -77.4874,
+            isIran = false,
+            pingHost = "ash-speed.hetzner.com",
+            pingPort = 443,
+            downloadUrl = "https://ash-speed.hetzner.com/100MB.bin",
+            uploadUrl = "https://speed.cloudflare.com/__up"
         )
     )
 
     private val cfColoMap: Map<String, ColoLocation> = mapOf(
         "FRA" to ColoLocation("فرانکفورت", "Frankfurt", "آلمان", "Germany", 50.1109, 8.6821),
+        "MUC" to ColoLocation("مونیخ", "Munich", "آلمان", "Germany", 48.1351, 11.5820),
+        "DUS" to ColoLocation("دوسلدورف", "Dusseldorf", "آلمان", "Germany", 51.2277, 6.7735),
+        "HAM" to ColoLocation("هامبورگ", "Hamburg", "آلمان", "Germany", 53.5511, 9.9937),
+        "TXL" to ColoLocation("برلین", "Berlin", "آلمان", "Germany", 52.5200, 13.4050),
         "AMS" to ColoLocation("آمستردام", "Amsterdam", "هلند", "Netherlands", 52.3676, 4.9041),
         "DXB" to ColoLocation("دبی", "Dubai", "امارات", "UAE", 25.2048, 55.2708),
+        "AUH" to ColoLocation("ابوظبی", "Abu Dhabi", "امارات", "UAE", 24.4539, 54.3773),
         "IST" to ColoLocation("استانبول", "Istanbul", "ترکیه", "Turkey", 41.0082, 28.9784),
+        "ADB" to ColoLocation("ازمیر", "Izmir", "ترکیه", "Turkey", 38.4237, 27.1428),
         "DOH" to ColoLocation("دوحه", "Doha", "قطر", "Qatar", 25.2854, 51.5310),
         "MCT" to ColoLocation("مسقط", "Muscat", "عمان", "Oman", 23.5880, 58.3829),
         "BAH" to ColoLocation("منامه", "Manama", "بحرین", "Bahrain", 26.2285, 50.5860),
         "KWI" to ColoLocation("کویت", "Kuwait City", "کویت", "Kuwait", 29.3759, 47.9774),
-        "LHR" to ColoLocation("لندن", "London", "انگلستان", "United Kingdom", 51.5074, -0.1278),
-        "CDG" to ColoLocation("پاریس", "Paris", "فرانسه", "France", 48.8566, 2.3522),
-        "VIE" to ColoLocation("وین", "Vienna", "اتریش", "Austria", 48.2082, 16.3738),
-        "ZRH" to ColoLocation("زوریخ", "Zurich", "سوئیس", "Switzerland", 47.3769, 8.5417),
-        "MXP" to ColoLocation("میلان", "Milan", "ایتالیا", "Italy", 45.4642, 9.1900),
-        "SOF" to ColoLocation("صوفیه", "Sofia", "بلغارستان", "Bulgaria", 42.6977, 23.3219),
-        "HEL" to ColoLocation("هلسینکی", "Helsinki", "فنلاند", "Finland", 60.1699, 24.9384),
-        "ARN" to ColoLocation("استکهلم", "Stockholm", "سوئد", "Sweden", 59.3293, 18.0686),
-        "WAW" to ColoLocation("ورشو", "Warsaw", "لهستان", "Poland", 52.2297, 21.0122),
-        "SIN" to ColoLocation("سنگاپور", "Singapore", "سنگاپور", "Singapore", 1.3521, 103.8198),
-        "IAD" to ColoLocation("اشبرن", "Ashburn", "آمریکا", "United States", 39.0438, -77.4874),
-        "EWR" to ColoLocation("نیویورک", "Newark", "آمریکا", "United States", 40.7357, -74.1724),
-        "LAX" to ColoLocation("لس‌آنجلس", "Los Angeles", "آمریکا", "United States", 34.0522, -118.2437),
+        "RUH" to ColoLocation("ریاض", "Riyadh", "عربستان", "Saudi Arabia", 24.7136, 46.6753),
+        "JED" to ColoLocation("جده", "Jeddah", "عربستان", "Saudi Arabia", 21.4858, 39.1925),
+        "DMM" to ColoLocation("دمام", "Dammam", "عربستان", "Saudi Arabia", 26.4207, 50.0888),
+        "BGW" to ColoLocation("بغداد", "Baghdad", "عراق", "Iraq", 33.3152, 44.3661),
+        "EBL" to ColoLocation("اربیل", "Erbil", "عراق", "Iraq", 36.1911, 44.0092),
         "TBS" to ColoLocation("تفلیس", "Tbilisi", "گرجستان", "Georgia", 41.7151, 44.8271),
         "EVN" to ColoLocation("ایروان", "Yerevan", "ارمنستان", "Armenia", 40.1872, 44.5152),
         "GYD" to ColoLocation("باکو", "Baku", "آذربایجان", "Azerbaijan", 40.4093, 49.8671),
+        "ALA" to ColoLocation("آلماتی", "Almaty", "قزاقستان", "Kazakhstan", 43.2220, 76.8512),
+        "LHR" to ColoLocation("لندن", "London", "انگلستان", "United Kingdom", 51.5074, -0.1278),
+        "MAN" to ColoLocation("منچستر", "Manchester", "انگلستان", "United Kingdom", 53.4808, -2.2426),
+        "CDG" to ColoLocation("پاریس", "Paris", "فرانسه", "France", 48.8566, 2.3522),
+        "MRS" to ColoLocation("مارسی", "Marseille", "فرانسه", "France", 43.2965, 5.3698),
+        "VIE" to ColoLocation("وین", "Vienna", "اتریش", "Austria", 48.2082, 16.3738),
+        "ZRH" to ColoLocation("زوریخ", "Zurich", "سوئیس", "Switzerland", 47.3769, 8.5417),
+        "MXP" to ColoLocation("میلان", "Milan", "ایتالیا", "Italy", 45.4642, 9.1900),
+        "FCO" to ColoLocation("رم", "Rome", "ایتالیا", "Italy", 41.9028, 12.4964),
+        "SOF" to ColoLocation("صوفیه", "Sofia", "بلغارستان", "Bulgaria", 42.6977, 23.3219),
+        "OTP" to ColoLocation("بخارست", "Bucharest", "رومانی", "Romania", 44.4268, 26.1025),
+        "BUD" to ColoLocation("بوداپست", "Budapest", "مجارستان", "Hungary", 47.4979, 19.0402),
+        "PRG" to ColoLocation("پراگ", "Prague", "چک", "Czechia", 50.0755, 14.4378),
+        "WAW" to ColoLocation("ورشو", "Warsaw", "لهستان", "Poland", 52.2297, 21.0122),
+        "ATH" to ColoLocation("آتن", "Athens", "یونان", "Greece", 37.9838, 23.7275),
+        "HEL" to ColoLocation("هلسینکی", "Helsinki", "فنلاند", "Finland", 60.1699, 24.9384),
+        "ARN" to ColoLocation("استکهلم", "Stockholm", "سوئد", "Sweden", 59.3293, 18.0686),
+        "CPH" to ColoLocation("کپنهاگ", "Copenhagen", "دانمارک", "Denmark", 55.6761, 12.5683),
+        "OSL" to ColoLocation("اسلو", "Oslo", "نروژ", "Norway", 59.9139, 10.7522),
+        "MAD" to ColoLocation("مادرید", "Madrid", "اسپانیا", "Spain", 40.4168, -3.7038),
+        "BRU" to ColoLocation("بروکسل", "Brussels", "بلژیک", "Belgium", 50.8503, 4.3517),
+        "SIN" to ColoLocation("سنگاپور", "Singapore", "سنگاپور", "Singapore", 1.3521, 103.8198),
         "BOM" to ColoLocation("بمبئی", "Mumbai", "هند", "India", 19.0760, 72.8777),
+        "DEL" to ColoLocation("دهلی نو", "New Delhi", "هند", "India", 28.6139, 77.2090),
+        "KHI" to ColoLocation("کراچی", "Karachi", "پاکستان", "Pakistan", 24.8607, 67.0011),
+        "IAD" to ColoLocation("اشبرن", "Ashburn", "آمریکا", "United States", 39.0438, -77.4874),
+        "EWR" to ColoLocation("نیویورک", "Newark", "آمریکا", "United States", 40.7357, -74.1724),
+        "LAX" to ColoLocation("لس‌آنجلس", "Los Angeles", "آمریکا", "United States", 34.0522, -118.2437),
+        "ORD" to ColoLocation("شیکاگو", "Chicago", "آمریکا", "United States", 41.8781, -87.6298),
         "NRT" to ColoLocation("توکیو", "Tokyo", "ژاپن", "Japan", 35.6762, 139.6503)
     )
 
@@ -277,7 +324,7 @@ class SpeedTestEngine {
             SpeedTestState(
                 isRunning = true,
                 activeServerName = cleanHost,
-                stageLabel = if (isFa) "در حال اندازه‌گیری پینگ واقعی ($cleanHost)..." else "Measuring real RTT ($cleanHost)...",
+                stageLabel = if (isFa) "در حال اندازه‌گیری پینگ و جیتر استاندارد ($cleanHost)..." else "Measuring RFC Ping & Jitter ($cleanHost)...",
                 progress = 0.08f,
                 isVpnActive = isVpnActive
             )
@@ -285,15 +332,15 @@ class SpeedTestEngine {
 
         val (avgPing, jitter, loss) = measureRealPingAndJitter(
             host = cleanHost,
-            probes = 8,
+            probes = 10,
             isVpnActive = isVpnActive
         ) { idx, p, j, l ->
             onUpdate(
                 SpeedTestState(
                     isRunning = true,
                     activeServerName = cleanHost,
-                    stageLabel = if (isFa) "پینگ واقعی $cleanHost ($idx/8)" else "Real ping $cleanHost ($idx/8)",
-                    progress = idx / 8f,
+                    stageLabel = if (isFa) "پینگ واقعی $cleanHost ($idx/10)" else "Real ping $cleanHost ($idx/10)",
+                    progress = idx / 10f,
                     pingMs = p,
                     jitterMs = j,
                     packetLossPercent = l,
@@ -329,24 +376,39 @@ class SpeedTestEngine {
 
         var currentState = SpeedTestState(
             isRunning = true,
-            stageLabel = if (isFa) "شناسایی ISP و یافتن بهترین سرور..." else "Detecting ISP & best server...",
-            progress = 0.03f,
+            stageLabel = if (isFa) "شناسایی ISP و یافتن نزدیک‌ترین سرور..." else "Detecting ISP & nearest server...",
+            progress = 0.04f,
             isVpnActive = isVpnActive
         )
         onUpdate(currentState)
 
         try {
-            // استعلام موازی موقعیت جغرافیایی ISP کاربر همزمان با انتخاب نزدیک ترین سرور
-            val (clientGeo, server) = coroutineScope {
-                val geoJob = async(Dispatchers.IO) { fetchClientGeoInfo() }
-                val srvJob = async(Dispatchers.IO) {
-                    when (config.serverId) {
-                        AUTO_IRAN_ID -> findNearestServer(servers.filter { it.isIran }, isVpnActive)
-                        AUTO_GLOBAL_ID -> findNearestServer(servers.filter { !it.isIran }, isVpnActive)
-                        else -> servers.find { it.id == config.serverId } ?: servers.first()
-                    }
+            // گام ۱: ابتدا استعلام سریع موقعیت جغرافیایی ISP و نود کلودفلر برای انتخاب هوشمند دقیق
+            val clientGeo = fetchClientGeoInfo()
+            if (cancelled.get()) {
+                onUpdate(currentState.copy(isRunning = false, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
+                return@withContext
+            }
+
+            // گام ۲: انتخاب دقیق نزدیک ترین سرور بر پایه پینگ واقعی میانه + فاصله جغرافیایی
+            val server: TestServer = when (config.serverId) {
+                AUTO_IRAN_ID -> {
+                    currentState = currentState.copy(
+                        stageLabel = if (isFa) "سنجش دقیق نزدیک‌ترین سرور ایران..." else "Probing nearest Iran server...",
+                        progress = 0.08f
+                    )
+                    onUpdate(currentState)
+                    findNearestServer(servers.filter { it.isIran }, clientGeo, isVpnActive)
                 }
-                Pair(geoJob.await(), srvJob.await())
+                AUTO_GLOBAL_ID -> {
+                    currentState = currentState.copy(
+                        stageLabel = if (isFa) "سنجش دقیق نزدیک‌ترین سرور خارجی..." else "Probing nearest Global server...",
+                        progress = 0.08f
+                    )
+                    onUpdate(currentState)
+                    findNearestServer(servers.filter { !it.isIran }, clientGeo, isVpnActive)
+                }
+                else -> servers.find { it.id == config.serverId } ?: servers.first()
             }
 
             if (cancelled.get()) {
@@ -354,7 +416,7 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            // تشخیص دقیق شهر و کشور سرور کلودفلر بر اساس کد فرودگاهی POP
+            // مشخصات دقیق شهر، کشور و مختصات سرور انتخاب شده
             var srvName = if (isFa) server.nameFa else server.nameEn
             var srvCountry = if (isFa) server.countryFa else server.countryEn
             var srvCity = if (isFa) server.cityFa else server.cityEn
@@ -396,21 +458,21 @@ class SpeedTestEngine {
                 userIsp = clientGeo?.isp ?: "",
                 userLocation = userLocStr,
                 distanceKm = distanceKm,
-                stageLabel = if (isFa) "پینگ واقعی سرور: $srvName..." else "Measuring real ping: $srvName...",
-                progress = 0.12f
+                stageLabel = if (isFa) "پینگ و جیتر استاندارد: $srvName..." else "Measuring Ping & Jitter: $srvName...",
+                progress = 0.14f
             )
             onUpdate(currentState)
 
             val (pingMs, jitterMs, lossPct) = measureRealPingAndJitter(
                 host = server.pingHost,
-                probes = 6,
+                probes = 8,
                 isVpnActive = isVpnActive
             ) { idx, p, j, l ->
                 currentState = currentState.copy(
                     pingMs = p,
                     jitterMs = j,
                     packetLossPercent = l,
-                    progress = 0.12f + (idx / 6f) * 0.10f
+                    progress = 0.14f + (idx / 8f) * 0.10f
                 )
                 onUpdate(currentState)
             }
@@ -442,9 +504,9 @@ class SpeedTestEngine {
                     connections = connCount
                 ) { fraction, liveBps ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
-                        0.22f + fraction * 0.39f
+                        0.24f + fraction * 0.38f
                     } else {
-                        0.22f + fraction * 0.78f
+                        0.24f + fraction * 0.76f
                     }
                     currentState = currentState.copy(
                         progress = overall.coerceIn(0f, 1f),
@@ -474,9 +536,9 @@ class SpeedTestEngine {
                     connections = connCount
                 ) { fraction, liveBps ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
-                        0.61f + fraction * 0.39f
+                        0.62f + fraction * 0.38f
                     } else {
-                        0.22f + fraction * 0.78f
+                        0.24f + fraction * 0.76f
                     }
                     currentState = currentState.copy(
                         progress = overall.coerceIn(0f, 1f),
@@ -508,28 +570,113 @@ class SpeedTestEngine {
         }
     }
 
+    /**
+     * انتخاب هوشمند و دقیق نزدیک ترین سرور:
+     * ۱- ابتدا با مختصات ISP سرورها را بر اساس نزدیکی جغرافیایی مرتب می کند و 4 نامزد نزدیک تر را انتخاب می نماید.
+     * ۲- تست پینگ واقعی دو به دو (برای جلوگیری از تداخل و شلوغی صف شبکه) همراه با حذف درخواست دست گرمی اول.
+     * ۳- امتیازدهی ترکیبی: میانه پینگ واقعی + جریمه فاصله بسیار زیاد تا هرگز به اشتباه به قاره دیگر (مثل آمریکا) نپرد.
+     */
+    private suspend fun findNearestServer(
+        candidates: List<TestServer>,
+        clientGeo: ClientGeoInfo?,
+        isVpnActive: Boolean
+    ): TestServer = coroutineScope {
+        if (candidates.isEmpty()) return@coroutineScope servers.first()
+
+        fun resolvedCoords(srv: TestServer): Pair<Double, Double> {
+            if (srv.id == "cf_global") {
+                val colo = clientGeo?.cfColo?.uppercase()
+                val mapped = if (colo != null) cfColoMap[colo] else null
+                if (mapped != null) return Pair(mapped.lat, mapped.lon)
+            }
+            return Pair(srv.lat, srv.lon)
+        }
+
+        // مرتب سازی اولیه بر اساس فاصله جغرافیایی واقعی از موقعیت فعلی اینترنت کاربر (مستقیم یا خروجی VPN)
+        val ordered = if (clientGeo?.lat != null && clientGeo.lon != null) {
+            candidates.sortedBy { srv ->
+                val (lat, lon) = resolvedCoords(srv)
+                haversineKm(clientGeo.lat, clientGeo.lon, lat, lon)
+            }
+        } else {
+            candidates
+        }
+
+        // برای سرورهای خارجی، 4 سرور نزدیک تر جغرافیایی را تست می کنیم تا سرورهای قاره های دور مزاحمت ایجاد نکنند
+        val shortlist = if (ordered.size > 4 && !ordered.first().isIran) {
+            ordered.take(4)
+        } else {
+            ordered
+        }
+
+        val scored = mutableListOf<Pair<TestServer, Double>>()
+        // اجرای تست در دسته های دوتایی برای جلوگیری از خطای همزمانی روی خط
+        for (batch in shortlist.chunked(2)) {
+            if (cancelled.get()) break
+            val batchResults = batch.map { srv ->
+                async(Dispatchers.IO) {
+                    val rtt = quickAccurateMedianRttMs(srv.pingHost, isVpnActive)
+                    if (rtt != null && rtt > 0.0) {
+                        val distKm = if (clientGeo?.lat != null && clientGeo.lon != null) {
+                            val (lat, lon) = resolvedCoords(srv)
+                            haversineKm(clientGeo.lat, clientGeo.lon, lat, lon)
+                        } else 0
+                        // امتیاز نهایی = میانه پینگ واقعی + ضریب ملایم فاصله برای ترجیح سرور نزدیک تر
+                        val score = rtt + (distKm * 0.012)
+                        Pair(srv, score)
+                    } else null
+                }
+            }.awaitAll().filterNotNull()
+            scored.addAll(batchResults)
+        }
+
+        scored.minByOrNull { it.second }?.first ?: shortlist.first()
+    }
+
+    private fun quickAccurateMedianRttMs(host: String, isVpnActive: Boolean): Double? {
+        val tlsSamples = probeTlsWarmKeepAlive(host, timedProbes = 3, timeoutMs = 2200)
+        if (tlsSamples.isNotEmpty()) return medianOf(tlsSamples)
+
+        val httpSamples = probePlainWarmKeepAlive(host, timedProbes = 3, timeoutMs = 2000)
+        if (httpSamples.isNotEmpty()) return medianOf(httpSamples)
+
+        if (!isVpnActive) {
+            val t = tcpConnectMs(host, 443, 1800) ?: tcpConnectMs(host, 80, 1800)
+            if (t != null) return t
+        }
+        return null
+    }
+
     private fun fetchClientGeoInfo(): ClientGeoInfo? {
-        // ۱- استعلام سریع از کلودفلر متا (هم ISP، هم مختصات و هم کد نود کلودفلر را یکجا می دهد)
+        val traceColo = runCatching {
+            val trace = httpsGetText("https://speed.cloudflare.com/cdn-cgi/trace", 2500) ?: return@runCatching null
+            trace.lineSequence()
+                .firstOrNull { it.startsWith("colo=") }
+                ?.substringAfter("colo=")
+                ?.trim()
+                ?.ifBlank { null }
+        }.getOrNull()
+
         val cfMeta = runCatching {
-            val jsonStr = httpsGetText("https://speed.cloudflare.com/meta", 3500) ?: return@runCatching null
+            val jsonStr = httpsGetText("https://speed.cloudflare.com/meta", 3000) ?: return@runCatching null
             val obj = JSONObject(jsonStr)
             val isp = obj.optString("asOrganization", "")
             val city = obj.optString("city", "")
             val country = obj.optString("country", "")
             val lat = obj.optString("latitude", "").toDoubleOrNull()
             val lon = obj.optString("longitude", "").toDoubleOrNull()
-            val colo = obj.optString("colo", "").ifBlank { null }
+            val colo = obj.optString("colo", "").ifBlank { traceColo }
             if (isp.isNotBlank() || lat != null) {
                 ClientGeoInfo(isp = isp, city = city, country = country, lat = lat, lon = lon, cfColo = colo)
             } else null
         }.getOrNull()
+
         if (cfMeta != null && cfMeta.lat != null && cfMeta.lon != null) {
-            return cfMeta
+            return cfMeta.copy(cfColo = cfMeta.cfColo ?: traceColo)
         }
 
-        // ۲- پشتیبان ipwho.is برای مختصات و نام ISP
         val ipWho = runCatching {
-            val jsonStr = httpsGetText("https://ipwho.is/", 3500) ?: return@runCatching null
+            val jsonStr = httpsGetText("https://ipwho.is/", 3200) ?: return@runCatching null
             val obj = JSONObject(jsonStr)
             if (!obj.optBoolean("success", true)) return@runCatching null
             val connObj = obj.optJSONObject("connection")
@@ -538,10 +685,12 @@ class SpeedTestEngine {
             val country = obj.optString("country", "")
             val lat = if (obj.has("latitude")) obj.optDouble("latitude") else null
             val lon = if (obj.has("longitude")) obj.optDouble("longitude") else null
-            ClientGeoInfo(isp = isp, city = city, country = country, lat = lat, lon = lon, cfColo = cfMeta?.cfColo)
+            ClientGeoInfo(isp = isp, city = city, country = country, lat = lat, lon = lon, cfColo = cfMeta?.cfColo ?: traceColo)
         }.getOrNull()
 
-        return ipWho ?: cfMeta
+        return ipWho ?: cfMeta ?: traceColo?.let {
+            ClientGeoInfo(isp = "", city = "", country = "", lat = null, lon = null, cfColo = it)
+        }
     }
 
     private fun httpsGetText(urlStr: String, timeoutMs: Int): String? {
@@ -551,7 +700,7 @@ class SpeedTestEngine {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BitRadar/1.2")
+                setRequestProperty("User-Agent", "BitRadar/1.3")
             }
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -572,36 +721,11 @@ class SpeedTestEngine {
         return (earthRadiusKm * c).roundToInt().coerceAtLeast(1)
     }
 
-    private suspend fun findNearestServer(
-        candidates: List<TestServer>,
-        isVpnActive: Boolean
-    ): TestServer = coroutineScope {
-        if (candidates.isEmpty()) return@coroutineScope servers.first()
-        val results = candidates.map { srv ->
-            async(Dispatchers.IO) {
-                val rtt = quickRealRttMs(srv.pingHost, isVpnActive)
-                Pair(srv, rtt)
-            }
-        }.awaitAll()
-
-        val best = results
-            .filter { it.second != null && it.second!! > 0.0 }
-            .minByOrNull { it.second!! }
-
-        best?.first ?: candidates.first()
-    }
-
-    private fun quickRealRttMs(host: String, isVpnActive: Boolean): Double? {
-        val tlsSamples = probeTlsKeepAliveHead(host, probes = 2)
-        if (tlsSamples.isNotEmpty()) return tlsSamples.average()
-        val httpSamples = probePlainHttpHead(host, probes = 2)
-        if (httpSamples.isNotEmpty()) return httpSamples.average()
-        if (!isVpnActive) {
-            return tcpConnectMs(host, 443, 1800) ?: tcpConnectMs(host, 80, 1800)
-        }
-        return null
-    }
-
+    /**
+     * اندازه گیری استاندارد پینگ و جیتر (RFC 3393 IPDV + حذف نمونه دست گرمی اول و جهش های پرت):
+     * - عبور کامل از داخل تونل فیلترشکن در صورت روشن بودن VPN
+     * - حذف کامل بایت های اضافه TLS 1.3 NewSessionTicket با یک درخواست دست گرمی پیش از شروع شمارش
+     */
     private suspend fun measureRealPingAndJitter(
         host: String,
         probes: Int,
@@ -611,114 +735,179 @@ class SpeedTestEngine {
         val samples = mutableListOf<Double>()
         var failures = 0
 
-        var sslSocket = openWarmTlsSocket(host, 443, 2500)
+        // روش ۱: نشست رمزنگاری شده TLS پورت 443 با 1 نمونه دست گرمی
+        var sslSocket = openAndWarmTlsSocket(host, 443, 2500)
         if (sslSocket != null) {
             try {
                 for (i in 1..probes) {
                     if (cancelled.get()) break
-                    var rtt = sendHeadOnConnectedSocket(sslSocket!!, host)
-                    if (rtt == null) {
+                    var res = sendHeadOnConnectedSocket(sslSocket!!, host)
+                    if (res == null) {
                         runCatching { sslSocket?.close() }
-                        sslSocket = openWarmTlsSocket(host, 443, 2500)
+                        sslSocket = openAndWarmTlsSocket(host, 443, 2500)
                         if (sslSocket != null) {
-                            rtt = sendHeadOnConnectedSocket(sslSocket!!, host)
+                            res = sendHeadOnConnectedSocket(sslSocket!!, host)
                         }
                     }
-                    if (rtt != null) samples.add(rtt) else failures++
-                    val avg = if (samples.isEmpty()) 0.0 else samples.average()
-                    val jitter = computeJitter(samples)
+                    if (res != null) {
+                        samples.add(res.rttMs)
+                        if (res.serverClosed) {
+                            runCatching { sslSocket?.close() }
+                            sslSocket = openAndWarmTlsSocket(host, 443, 2500)
+                        }
+                    } else {
+                        failures++
+                    }
+                    val pingVal = computeStandardPing(samples)
+                    val jitterVal = computeStandardJitterRfc3393(samples)
                     val loss = (failures * 100.0) / i.toDouble()
-                    onStep(i, avg, jitter, loss)
-                    delay(120L)
+                    onStep(i, pingVal, jitterVal, loss)
+                    delay(130L)
                 }
             } finally {
                 runCatching { sslSocket?.close() }
             }
             if (samples.isNotEmpty()) {
                 val total = (samples.size + failures).coerceAtLeast(1)
-                return Triple(samples.average(), computeJitter(samples), (failures * 100.0) / total.toDouble())
+                return Triple(
+                    computeStandardPing(samples),
+                    computeStandardJitterRfc3393(samples),
+                    (failures * 100.0) / total.toDouble()
+                )
             }
             samples.clear()
             failures = 0
         }
 
-        val dnsTest = probeDnsTcpOrUdp(host, 2200)
-        if (dnsTest != null) {
-            samples.add(dnsTest)
-            onStep(1, dnsTest, 0.0, 0.0)
-            for (i in 2..probes) {
+        // روش ۲: DNS واقعی بدون کش (پورت 53) با 1 درخواست دست گرمی
+        val warmDns = probeDnsTcpOrUdp(host, 2200)
+        if (warmDns != null) {
+            for (i in 1..probes) {
                 if (cancelled.get()) break
-                delay(120L)
+                delay(130L)
                 val r = probeDnsTcpOrUdp(host, 2200)
                 if (r != null) samples.add(r) else failures++
-                val avg = if (samples.isEmpty()) 0.0 else samples.average()
-                val jitter = computeJitter(samples)
+                val pingVal = computeStandardPing(samples)
+                val jitterVal = computeStandardJitterRfc3393(samples)
                 val loss = (failures * 100.0) / i.toDouble()
-                onStep(i, avg, jitter, loss)
+                onStep(i, pingVal, jitterVal, loss)
             }
+            if (samples.isEmpty()) samples.add(warmDns)
             val total = (samples.size + failures).coerceAtLeast(1)
-            return Triple(samples.average(), computeJitter(samples), (failures * 100.0) / total.toDouble())
+            return Triple(
+                computeStandardPing(samples),
+                computeStandardJitterRfc3393(samples),
+                (failures * 100.0) / total.toDouble()
+            )
         }
 
-        var plainSocket = openPlainSocket(host, 80, 2200)
+        // روش ۳: HTTP پورت 80 با 1 نمونه دست گرمی
+        var plainSocket = openAndWarmPlainSocket(host, 80, 2200)
         if (plainSocket != null) {
             try {
                 for (i in 1..probes) {
                     if (cancelled.get()) break
-                    var rtt = sendHeadOnConnectedSocket(plainSocket!!, host)
-                    if (rtt == null) {
+                    var res = sendHeadOnConnectedSocket(plainSocket!!, host)
+                    if (res == null) {
                         runCatching { plainSocket?.close() }
-                        plainSocket = openPlainSocket(host, 80, 2200)
+                        plainSocket = openAndWarmPlainSocket(host, 80, 2200)
                         if (plainSocket != null) {
-                            rtt = sendHeadOnConnectedSocket(plainSocket!!, host)
+                            res = sendHeadOnConnectedSocket(plainSocket!!, host)
                         }
                     }
-                    if (rtt != null) samples.add(rtt) else failures++
-                    val avg = if (samples.isEmpty()) 0.0 else samples.average()
-                    val jitter = computeJitter(samples)
+                    if (res != null) {
+                        samples.add(res.rttMs)
+                        if (res.serverClosed) {
+                            runCatching { plainSocket?.close() }
+                            plainSocket = openAndWarmPlainSocket(host, 80, 2200)
+                        }
+                    } else {
+                        failures++
+                    }
+                    val pingVal = computeStandardPing(samples)
+                    val jitterVal = computeStandardJitterRfc3393(samples)
                     val loss = (failures * 100.0) / i.toDouble()
-                    onStep(i, avg, jitter, loss)
-                    delay(120L)
+                    onStep(i, pingVal, jitterVal, loss)
+                    delay(130L)
                 }
             } finally {
                 runCatching { plainSocket?.close() }
             }
             if (samples.isNotEmpty()) {
                 val total = (samples.size + failures).coerceAtLeast(1)
-                return Triple(samples.average(), computeJitter(samples), (failures * 100.0) / total.toDouble())
+                return Triple(
+                    computeStandardPing(samples),
+                    computeStandardJitterRfc3393(samples),
+                    (failures * 100.0) / total.toDouble()
+                )
             }
             samples.clear()
             failures = 0
         }
 
+        // پشتیبان فقط برای اتصال مستقیم بدون فیلترشکن
         if (!isVpnActive) {
             for (i in 1..probes) {
                 if (cancelled.get()) break
                 val r = tcpConnectMs(host, 443, 1800) ?: tcpConnectMs(host, 80, 1800)
                 if (r != null) samples.add(r) else failures++
-                val avg = if (samples.isEmpty()) 0.0 else samples.average()
-                val jitter = computeJitter(samples)
+                val pingVal = computeStandardPing(samples)
+                val jitterVal = computeStandardJitterRfc3393(samples)
                 val loss = (failures * 100.0) / i.toDouble()
-                onStep(i, avg, jitter, loss)
-                delay(120L)
+                onStep(i, pingVal, jitterVal, loss)
+                delay(130L)
             }
         } else {
             failures = probes
         }
 
-        val finalAvg = if (samples.isEmpty()) 0.0 else samples.average()
         val total = (samples.size + failures).coerceAtLeast(1)
-        return Triple(finalAvg, computeJitter(samples), (failures * 100.0) / total.toDouble())
+        return Triple(
+            computeStandardPing(samples),
+            computeStandardJitterRfc3393(samples),
+            (failures * 100.0) / total.toDouble()
+        )
     }
 
-    private fun probeTlsKeepAliveHead(host: String, probes: Int): List<Double> {
+    private fun computeStandardPing(samples: List<Double>): Double {
+        if (samples.isEmpty()) return 0.0
+        if (samples.size < 4) return medianOf(samples)
+        // حذف تک جهش پرت بالا (trimmed mean مطابق استاندارد ابزارهای سنجش شبکه)
+        val sorted = samples.sorted()
+        val trimmed = sorted.dropLast(1)
+        return trimmed.average()
+    }
+
+    private fun computeStandardJitterRfc3393(samples: List<Double>): Double {
+        if (samples.size < 2) return 0.0
+        val diffs = ArrayList<Double>(samples.size - 1)
+        for (i in 1 until samples.size) {
+            diffs.add(abs(samples[i] - samples[i - 1]))
+        }
+        // اگر تعداد نمونه کافی باشد، تک جهش ناگهانی ناشی از بیدار شدن رادیوی گوشی حذف می شود
+        return if (diffs.size >= 5) {
+            diffs.sorted().dropLast(1).average()
+        } else {
+            diffs.average()
+        }
+    }
+
+    private fun medianOf(values: List<Double>): Double {
+        if (values.isEmpty()) return 0.0
+        val s = values.sorted()
+        val mid = s.size / 2
+        return if (s.size % 2 == 0) (s[mid - 1] + s[mid]) / 2.0 else s[mid]
+    }
+
+    private fun probeTlsWarmKeepAlive(host: String, timedProbes: Int, timeoutMs: Int): List<Double> {
         val list = mutableListOf<Double>()
-        val s = openWarmTlsSocket(host, 443, 2200) ?: return list
+        val s = openAndWarmTlsSocket(host, 443, timeoutMs) ?: return list
         try {
-            for (i in 1..probes) {
+            for (i in 1..timedProbes) {
                 if (cancelled.get()) break
-                val rtt = sendHeadOnConnectedSocket(s, host) ?: break
-                list.add(rtt)
+                val res = sendHeadOnConnectedSocket(s, host) ?: break
+                list.add(res.rttMs)
+                if (res.serverClosed) break
             }
         } finally {
             runCatching { s.close() }
@@ -726,19 +915,42 @@ class SpeedTestEngine {
         return list
     }
 
-    private fun probePlainHttpHead(host: String, probes: Int): List<Double> {
+    private fun probePlainWarmKeepAlive(host: String, timedProbes: Int, timeoutMs: Int): List<Double> {
         val list = mutableListOf<Double>()
-        val s = openPlainSocket(host, 80, 2000) ?: return list
+        val s = openAndWarmPlainSocket(host, 80, timeoutMs) ?: return list
         try {
-            for (i in 1..probes) {
+            for (i in 1..timedProbes) {
                 if (cancelled.get()) break
-                val rtt = sendHeadOnConnectedSocket(s, host) ?: break
-                list.add(rtt)
+                val res = sendHeadOnConnectedSocket(s, host) ?: break
+                list.add(res.rttMs)
+                if (res.serverClosed) break
             }
         } finally {
             runCatching { s.close() }
         }
         return list
+    }
+
+    private fun openAndWarmTlsSocket(host: String, port: Int, timeoutMs: Int): SSLSocket? {
+        val sock = openWarmTlsSocket(host, port, timeoutMs) ?: return null
+        // یک درخواست دست گرمی برای تخلیه کامل TLS 1.3 NewSessionTicket پیش از زمان سنجی دقیق
+        val warm = sendHeadOnConnectedSocket(sock, host)
+        if (warm == null || warm.serverClosed) {
+            runCatching { sock.close() }
+            // اگر سرور Connection: close داد، سوکت تازه برمی گردانیم تا حداقل 1 تست دقیق بگیرد
+            return if (warm != null) openWarmTlsSocket(host, port, timeoutMs) else null
+        }
+        return sock
+    }
+
+    private fun openAndWarmPlainSocket(host: String, port: Int, timeoutMs: Int): Socket? {
+        val sock = openPlainSocket(host, port, timeoutMs) ?: return null
+        val warm = sendHeadOnConnectedSocket(sock, host)
+        if (warm == null || warm.serverClosed) {
+            runCatching { sock.close() }
+            return if (warm != null) openPlainSocket(host, port, timeoutMs) else null
+        }
+        return sock
     }
 
     private fun openWarmTlsSocket(host: String, port: Int, timeoutMs: Int): SSLSocket? {
@@ -769,7 +981,7 @@ class SpeedTestEngine {
         }.getOrNull()
     }
 
-    private fun sendHeadOnConnectedSocket(socket: Socket, host: String): Double? {
+    private fun sendHeadOnConnectedSocket(socket: Socket, host: String): HeadProbeResult? {
         return runCatching {
             val req = "HEAD / HTTP/1.1\r\nHost: $host\r\nUser-Agent: BitRadar\r\nConnection: keep-alive\r\n\r\n"
                 .toByteArray(Charsets.US_ASCII)
@@ -784,11 +996,14 @@ class SpeedTestEngine {
             if (firstByte == -1) return null
             val endNs = System.nanoTime()
 
+            val headerBuilder = StringBuilder(256)
+            headerBuilder.append(firstByte.toChar())
             var state = if (firstByte == '\r'.code) 1 else 0
             var readLimit = 4096
             while (readLimit-- > 0) {
                 val b = input.read()
                 if (b == -1) break
+                if (headerBuilder.length < 1024) headerBuilder.append(b.toChar())
                 state = when {
                     state == 0 && b == '\r'.code -> 1
                     state == 1 && b == '\n'.code -> 2
@@ -799,7 +1014,10 @@ class SpeedTestEngine {
                 }
                 if (state == 4) break
             }
-            (endNs - startNs) / 1_000_000.0
+            val headers = headerBuilder.toString().lowercase()
+            val closed = headers.contains("connection: close")
+            val rtt = (endNs - startNs) / 1_000_000.0
+            HeadProbeResult(rttMs = rtt, serverClosed = closed)
         }.getOrNull()
     }
 
@@ -875,15 +1093,6 @@ class SpeedTestEngine {
         }.getOrNull()
     }
 
-    private fun computeJitter(samples: List<Double>): Double {
-        if (samples.size < 2) return 0.0
-        var sumDiff = 0.0
-        for (i in 1 until samples.size) {
-            sumDiff += abs(samples[i] - samples[i - 1])
-        }
-        return sumDiff / (samples.size - 1)
-    }
-
     private suspend fun runDownloadPhase(
         server: TestServer,
         targetBytes: Long,
@@ -955,7 +1164,7 @@ class SpeedTestEngine {
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/1.2")
+                    setRequestProperty("User-Agent", "BitRadar/1.3")
                 }
                 if (conn.responseCode !in 200..299) {
                     if (activeUrl != fallbackUrl) {
@@ -1047,7 +1256,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/1.2")
+                    setRequestProperty("User-Agent", "BitRadar/1.3")
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
