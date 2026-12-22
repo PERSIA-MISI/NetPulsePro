@@ -4,8 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +36,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -64,9 +68,12 @@ import com.bitradar.app.ui.theme.LocalGlassPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private val ChartDownloadPurple = Color(0xFFA855F7)
 private val ChartUploadGreen = Color(0xFF10B981)
+private val PulseDownloadGreen = Color(0xFF22C55E)
+private val PulseUploadOrange = Color(0xFFF97316)
 
 @Composable
 fun CoreMonitorScreen(
@@ -90,11 +97,14 @@ fun CoreMonitorScreen(
     val isFa = lang == AppLanguage.FA
 
     val chartTitle = when (selectedRange) {
-        TimeRange.HOURLY, TimeRange.DAILY -> if (isFa) "نمودار مصرف 24 ساعت گذشته" else "Last 24 Hours Usage"
+        TimeRange.HOURLY, TimeRange.TODAY -> if (isFa) "نمودار ساعتی امروز (از 00:00 تا 23:00)" else "Today Hourly Usage (00:00 - 23:00)"
+        TimeRange.DAILY -> if (isFa) "نمودار مصرف 24 ساعت گذشته" else "Last 24 Hours Usage"
         TimeRange.WEEKLY -> if (isFa) "نمودار مصرف 7 روز گذشته" else "Last 7 Days Usage"
         TimeRange.MONTHLY -> if (isFa) "نمودار مصرف 30 روز گذشته" else "Last 30 Days Usage"
     }
-    val isHourlyChart = selectedRange == TimeRange.HOURLY || selectedRange == TimeRange.DAILY
+    val isHourlyChart = selectedRange == TimeRange.HOURLY ||
+        selectedRange == TimeRange.TODAY ||
+        selectedRange == TimeRange.DAILY
 
     Column(
         modifier = Modifier
@@ -153,6 +163,7 @@ fun CoreMonitorScreen(
             }
         }
 
+        // کارت سرعت لحظه ای شبکه به همراه نمودار نبض زنده (نوار قلب سبز دانلود و نارنجی آپلود)
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -187,25 +198,34 @@ fun CoreMonitorScreen(
                     SpeedMetricBox(
                         title = "↓ ${strings.download}",
                         value = UnitFormatter.formatBytes(liveSnapshot.rxBytesPerSec, speedUnit, lang, isSpeed = true),
-                        accent = ChartDownloadPurple,
+                        accent = PulseDownloadGreen,
                         modifier = Modifier.weight(1f)
                     )
                     SpeedMetricBox(
                         title = "↑ ${strings.upload}",
                         value = UnitFormatter.formatBytes(liveSnapshot.txBytesPerSec, speedUnit, lang, isSpeed = true),
-                        accent = ChartUploadGreen,
+                        accent = PulseUploadOrange,
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                // نمودار نبض زنده شبیه نوار قلب با ارتفاع جمع و جور (دانلود سبز، آپلود نارنجی)
+                EcgLivePulseChart(
+                    rxHistory = liveSnapshot.rxHistory,
+                    txHistory = liveSnapshot.txHistory,
+                    strings = strings
+                )
             }
         }
 
+        // انتخاب بازه زمانی هسته (شامل امروز از 00:00)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            GlassChip(strings.todayMidnight, selectedRange == TimeRange.TODAY, { onRangeChange(TimeRange.TODAY) })
             GlassChip(strings.hourly, selectedRange == TimeRange.HOURLY, { onRangeChange(TimeRange.HOURLY) })
             GlassChip(strings.daily24h, selectedRange == TimeRange.DAILY, { onRangeChange(TimeRange.DAILY) })
             GlassChip(strings.weekly, selectedRange == TimeRange.WEEKLY, { onRangeChange(TimeRange.WEEKLY) })
@@ -280,6 +300,7 @@ fun CoreMonitorScreen(
         StackedUsageBarChartCard(
             title = chartTitle,
             isHourly = isHourlyChart,
+            rangeKey = selectedRange,
             points = chartPoints,
             filter = selectedFilter,
             volumeUnit = volumeUnit,
@@ -288,6 +309,139 @@ fun CoreMonitorScreen(
         )
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun EcgLivePulseChart(
+    rxHistory: List<Long>,
+    txHistory: List<Long>,
+    strings: AppStrings
+) {
+    val p = LocalGlassPalette.current
+    val rxList = remember(rxHistory) { if (rxHistory.size >= 2) rxHistory else List(24) { 0L } }
+    val txList = remember(txHistory) { if (txHistory.size >= 2) txHistory else List(24) { 0L } }
+    val maxPeak = remember(rxList, txList) {
+        maxOf(
+            rxList.maxOrNull() ?: 0L,
+            txList.maxOrNull() ?: 0L,
+            2048L
+        ).toFloat()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (p.isDark) Color(0x66020610) else Color(0x55FFFFFF))
+            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LegendDot(color = PulseDownloadGreen, label = "↓ ${strings.download}")
+            LegendDot(color = PulseUploadOrange, label = "↑ ${strings.upload}")
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            val padTop = 6f
+            val padBottom = 6f
+            val usableH = (h - padTop - padBottom).coerceAtLeast(10f)
+
+            // خطوط شبکه ای ظریف پس زمینه (شبیه مانیتور نوار قلب)
+            for (r in 0..2) {
+                val y = padTop + usableH * (r / 2f)
+                drawLine(
+                    color = p.glassBorder.copy(alpha = 0.22f),
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = 1f
+                )
+            }
+            for (c in 1..5) {
+                val x = w * (c / 6f)
+                drawLine(
+                    color = p.glassBorder.copy(alpha = 0.14f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = 1f
+                )
+            }
+
+            fun drawPulse(values: List<Long>, color: Color) {
+                if (values.size < 2) return
+                val stepX = w / (values.size - 1).coerceAtLeast(1)
+                val linePath = Path()
+                val fillPath = Path()
+                var lastX = 0f
+                var lastY = h - padBottom
+
+                values.forEachIndexed { i, v ->
+                    val x = i * stepX
+                    val norm = (v.toFloat() / maxPeak).coerceIn(0f, 1f)
+                    val y = (h - padBottom) - norm * usableH
+                    if (i == 0) {
+                        linePath.moveTo(x, y)
+                        fillPath.moveTo(x, h - padBottom)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        val prevX = (i - 1) * stepX
+                        val prevNorm = (values[i - 1].toFloat() / maxPeak).coerceIn(0f, 1f)
+                        val prevY = (h - padBottom) - prevNorm * usableH
+                        val midX = (prevX + x) / 2f
+                        linePath.cubicTo(midX, prevY, midX, y, x, y)
+                        fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                    }
+                    lastX = x
+                    lastY = y
+                }
+                fillPath.lineTo(lastX, h - padBottom)
+                fillPath.close()
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(color.copy(alpha = 0.26f), Color.Transparent),
+                        startY = padTop,
+                        endY = h
+                    )
+                )
+                drawPath(
+                    path = linePath,
+                    color = color,
+                    style = Stroke(
+                        width = 2.3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+                // نقطه نبض درخشان در نوک موج
+                drawCircle(
+                    color = color.copy(alpha = 0.35f),
+                    radius = 6.dp.toPx(),
+                    center = Offset(lastX, lastY)
+                )
+                drawCircle(
+                    color = color,
+                    radius = 3.dp.toPx(),
+                    center = Offset(lastX, lastY)
+                )
+            }
+
+            // رسم موج دانلود (سبز) و موج آپلود (نارنجی)
+            drawPulse(rxList, PulseDownloadGreen)
+            drawPulse(txList, PulseUploadOrange)
+        }
     }
 }
 
@@ -478,18 +632,18 @@ private fun SpeedMetricBox(
     val p = LocalGlassPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(accent.copy(alpha = if (p.isDark) 0.16f else 0.12f))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .padding(vertical = 12.dp, horizontal = 10.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.10f))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(text = title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value,
             color = p.textPrimary,
-            fontSize = 15.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1
         )
@@ -605,6 +759,7 @@ private fun MiniNetworkCard(
 private fun StackedUsageBarChartCard(
     title: String,
     isHourly: Boolean,
+    rangeKey: TimeRange,
     points: List<HourlyPoint>,
     filter: NetworkFilter,
     volumeUnit: DisplayUnit,
@@ -614,8 +769,7 @@ private fun StackedUsageBarChartCard(
     val p = LocalGlassPalette.current
     val isFa = lang == AppLanguage.FA
 
-    // ذخیره انتخاب بر اساس زمان واقعی هر میله تا با بروزرسانی 3 ثانیه ای هرگز نپرد
-    var selectedSlotMillis by remember(isHourly) { mutableStateOf<Long?>(null) }
+    var selectedSlotMillis by remember(rangeKey) { mutableStateOf<Long?>(null) }
     val latestPoints by rememberUpdatedState(points)
 
     val safeIdx = remember(points, selectedSlotMillis) {
@@ -624,7 +778,14 @@ private fun StackedUsageBarChartCard(
         } else {
             val target = selectedSlotMillis
             val found = if (target != null) points.indexOfFirst { it.hourStartMillis == target } else -1
-            if (found >= 0) found else points.lastIndex
+            if (found >= 0) {
+                found
+            } else {
+                // انتخاب خودکار آخرین ساعت یا روز غیرصفر (یا آخرین ستون)
+                val now = System.currentTimeMillis()
+                val lastPast = points.indexOfLast { it.hourStartMillis <= now }
+                if (lastPast >= 0) lastPast else points.lastIndex
+            }
         }
     }
 
@@ -658,14 +819,15 @@ private fun StackedUsageBarChartCard(
                 val selTx = sel.txFor(filter)
                 val selTotal = selRx + selTx
                 val timeHeader = if (isHourly) {
-                    if (isFa) "ساعت \u200E${sel.hourLabel}:00" else "Hour ${sel.hourLabel}:00"
+                    val nextH = ((sel.hourLabel.toIntOrNull() ?: 0) + 1) % 24
+                    val nextLbl = String.format(Locale.US, "%02d", nextH)
+                    if (isFa) "ساعت \u200E${sel.hourLabel}:00 تا $nextLbl:00" else "Hour ${sel.hourLabel}:00 - $nextLbl:00"
                 } else {
                     val sdf = SimpleDateFormat("yyyy/MM/dd", Locale.US)
                     val dateStr = sdf.format(Date(sel.hourStartMillis))
                     if (isFa) "تاریخ \u200E$dateStr" else "Date $dateStr"
                 }
 
-                // کارت نمایش جزئیات میله انتخاب شده
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -683,7 +845,7 @@ private fun StackedUsageBarChartCard(
                         Text(
                             text = timeHeader,
                             color = p.textPrimary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                         GlassBadge(
@@ -710,44 +872,58 @@ private fun StackedUsageBarChartCard(
                     }
                 }
 
-                // هم جهت کردن کامل میله های نمودار و برچسب ساعت ها (قدیمی تر در چپ تا جدیدتر در راست)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val maxVal = points.maxOf { it.totalFor(filter) }.coerceAtLeast(1L).toFloat()
+                    // دریافت کننده لمس یکپارچه روی تمام ارتفاع نمودار (بدون تداخل با اسکرول عمودی)
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onPress = { offset ->
-                                        val list = latestPoints
-                                        if (list.isNotEmpty() && size.width > 0) {
-                                            val idx = ((offset.x / size.width.toFloat()) * list.size)
-                                                .toInt()
-                                                .coerceIn(0, list.lastIndex)
-                                            selectedSlotMillis = list[idx].hourStartMillis
-                                        }
-                                        tryAwaitRelease()
-                                    }
-                                )
-                            }
-                            .pointerInput(Unit) {
-                                detectHorizontalDragGestures { change, _ ->
-                                    val list = latestPoints
-                                    if (list.isNotEmpty() && size.width > 0) {
-                                        val idx = ((change.position.x / size.width.toFloat()) * list.size)
+                            .height(145.dp)
+                            .pointerInput(rangeKey) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val curList = latestPoints
+                                    if (curList.isNotEmpty() && size.width > 0) {
+                                        val idx = ((down.position.x / size.width.toFloat()) * curList.size)
                                             .toInt()
-                                            .coerceIn(0, list.lastIndex)
-                                        selectedSlotMillis = list[idx].hourStartMillis
+                                            .coerceIn(0, curList.lastIndex)
+                                        selectedSlotMillis = curList[idx].hourStartMillis
+                                    }
+                                    val pointerId = down.id
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) break
+                                        val dx = abs(change.position.x - down.position.x)
+                                        val dy = abs(change.position.y - down.position.y)
+                                        if (dx > dy && dx > 6f) {
+                                            change.consume()
+                                        }
+                                        val listNow = latestPoints
+                                        if (listNow.isNotEmpty() && size.width > 0) {
+                                            val idx = ((change.position.x / size.width.toFloat()) * listNow.size)
+                                                .toInt()
+                                                .coerceIn(0, listNow.lastIndex)
+                                            selectedSlotMillis = listNow[idx].hourStartMillis
+                                        }
                                     }
                                 }
                             }
                     ) {
                         val barCount = points.size
                         val slotWidth = size.width / barCount
-                        val barWidth = (slotWidth * 0.66f).coerceIn(5f, 34f)
+                        val barWidth = (slotWidth * 0.68f).coerceIn(5f, 34f)
                         val topPad = 10f
                         val availH = size.height - topPad
+
+                        // هایلایت ستون انتخاب شده از بالا تا پایین برای تشخیص راحت تر
+                        val selLeft = safeIdx * slotWidth
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = if (p.isDark) 0.08f else 0.25f),
+                            topLeft = Offset(selLeft, 0f),
+                            size = Size(slotWidth, size.height),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
 
                         for (g in 0..2) {
                             val y = topPad + availH * (g / 2f)
@@ -831,7 +1007,7 @@ private fun StackedUsageBarChartCard(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
-                                        if (active) ChartDownloadPurple.copy(alpha = 0.40f) else p.glassSurface
+                                        if (active) ChartDownloadPurple.copy(alpha = 0.42f) else p.glassSurface
                                     )
                                     .border(
                                         1.dp,
@@ -854,7 +1030,7 @@ private fun StackedUsageBarChartCard(
                 }
 
                 Text(
-                    text = if (isFa) "میله‌ها از چپ (قدیمی‌تر) به راست (جدیدتر) هستند؛ روی هر میله بزنید یا انگشت بکشید تا ثابت بماند" else "Bars go Left (oldest) to Right (newest); tap or drag any bar to lock details",
+                    text = if (isFa) "روی هر میله مستقیم لمس کنید یا انگشت بکشید تا دانلود، آپلود و مجموع آن ثابت نمایش داده شود" else "Tap or drag directly on any bar to lock Download, Upload & Total",
                     color = p.textSecondary,
                     fontSize = 10.sp
                 )
