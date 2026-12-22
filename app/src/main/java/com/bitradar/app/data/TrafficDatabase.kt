@@ -5,12 +5,13 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.Calendar
+import java.util.Locale
 
 class TrafficDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "bitradar_traffic.db",
     null,
-    1
+    2
 ) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -39,6 +40,9 @@ class TrafficDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // پاکسازی رکوردهای قدیمی با ساعت ناهماهنگ (دقیقه 30) و آمار تکراری قبلی
+        db.execSQL("DELETE FROM core_hourly")
+        db.execSQL("DELETE FROM manual_hourly")
         onCreate(db)
     }
 
@@ -140,9 +144,17 @@ class TrafficDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     @Synchronized
-    fun queryLast24HoursLocal(nowMillis: Long = System.currentTimeMillis()): List<HourlyPoint> {
-        val currentHour = alignToHour(nowMillis)
-        val startHour = currentHour - 23L * 3600L * 1000L
+    fun queryHourlyWindowLocal(startHourMillis: Long, count: Int): List<HourlyPoint> {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = alignToHour(startHourMillis)
+        }
+        val keys = ArrayList<Long>(count)
+        for (i in 0 until count) {
+            keys.add(cal.timeInMillis)
+            cal.add(Calendar.HOUR_OF_DAY, 1)
+        }
+        val firstKey = keys.firstOrNull() ?: return emptyList()
+        val lastKey = keys.lastOrNull() ?: return emptyList()
         val map = mutableMapOf<Long, LongArray>()
 
         readableDatabase.rawQuery(
@@ -150,7 +162,7 @@ class TrafficDatabase(context: Context) : SQLiteOpenHelper(
             SELECT hour_key, wifi_rx, wifi_tx, mobile_rx, mobile_tx
             FROM core_hourly WHERE hour_key >= ? AND hour_key <= ?
             """.trimIndent(),
-            arrayOf(startHour.toString(), currentHour.toString())
+            arrayOf(firstKey.toString(), lastKey.toString())
         ).use { c ->
             while (c.moveToNext()) {
                 map[c.getLong(0)] = longArrayOf(
@@ -162,25 +174,34 @@ class TrafficDatabase(context: Context) : SQLiteOpenHelper(
             }
         }
 
-        val cal = Calendar.getInstance()
-        val result = ArrayList<HourlyPoint>(24)
-        for (i in 0 until 24) {
-            val h = startHour + i * 3600L * 1000L
-            cal.timeInMillis = h
-            val label = String.format("%02d", cal.get(Calendar.HOUR_OF_DAY))
+        val labelCal = Calendar.getInstance()
+        return keys.map { h ->
+            labelCal.timeInMillis = h
+            val label = String.format(Locale.US, "%02d", labelCal.get(Calendar.HOUR_OF_DAY))
             val row = map[h]
-            result.add(
-                HourlyPoint(
-                    hourStartMillis = h,
-                    hourLabel = label,
-                    wifiRx = row?.get(0) ?: 0L,
-                    wifiTx = row?.get(1) ?: 0L,
-                    mobileRx = row?.get(2) ?: 0L,
-                    mobileTx = row?.get(3) ?: 0L
-                )
+            HourlyPoint(
+                hourStartMillis = h,
+                hourLabel = label,
+                wifiRx = row?.get(0) ?: 0L,
+                wifiTx = row?.get(1) ?: 0L,
+                mobileRx = row?.get(2) ?: 0L,
+                mobileTx = row?.get(3) ?: 0L
             )
         }
-        return result
+    }
+
+    @Synchronized
+    fun queryLast24HoursLocal(nowMillis: Long = System.currentTimeMillis()): List<HourlyPoint> {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = alignToHour(nowMillis)
+            add(Calendar.HOUR_OF_DAY, -23)
+        }
+        return queryHourlyWindowLocal(cal.timeInMillis, 24)
+    }
+
+    @Synchronized
+    fun queryTodayHoursLocal(nowMillis: Long = System.currentTimeMillis()): List<HourlyPoint> {
+        return queryHourlyWindowLocal(alignToLocalMidnight(nowMillis), 24)
     }
 
     @Synchronized
@@ -206,9 +227,25 @@ class TrafficDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     companion object {
+        // رند کردن دقیق به راس ساعت محلی گوشی (نه ساعت جهانی) تا در ایران دقیقاً روی :00 عوض شود
         fun alignToHour(millis: Long): Long {
-            val hourMs = 3600L * 1000L
-            return (millis / hourMs) * hourMs
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = millis
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            return cal.timeInMillis
+        }
+
+        // شروع دقیق شبانه روز از ساعت 00:00 (12 شب) به وقت محلی گوشی
+        fun alignToLocalMidnight(millis: Long): Long {
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = millis
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            return cal.timeInMillis
         }
     }
 }
