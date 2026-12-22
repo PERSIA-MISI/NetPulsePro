@@ -76,6 +76,7 @@ fun AppsUsageScreen(
     strings: AppStrings,
     lang: AppLanguage,
     volumeUnit: DisplayUnit,
+    speedUnit: DisplayUnit,
     apps: List<AppUsageItem>,
     isLoading: Boolean,
     selectedRange: TimeRange,
@@ -109,7 +110,16 @@ fun AppsUsageScreen(
     ) {
         GlassSectionTitle(
             title = strings.appsTitle,
-            trailing = { GlassChip(text = "↻", selected = true, onClick = onRefresh) }
+            subtitle = if (isFa) "رصد و به‌روزرسانی زنده مصرف برنامه‌ها" else "Real-time live per-app monitoring",
+            trailing = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassBadge(text = if (isFa) "● زنده" else "● Live", color = p.success)
+                    GlassChip(text = "↻", selected = true, onClick = onRefresh)
+                }
+            }
         )
 
         if (!hasUsagePermission) {
@@ -209,7 +219,13 @@ fun AppsUsageScreen(
                     val total = rx + tx
                     val fraction = (total.toFloat() / maxBytes.toFloat()).coerceIn(0.02f, 1f)
 
-                    GlassCard(accentColor = if (item.isVpnApp) p.success else null) {
+                    GlassCard(
+                        accentColor = when {
+                            item.liveSpeedBps > 0L -> p.success
+                            item.isVpnApp -> p.primary
+                            else -> null
+                        }
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -217,7 +233,7 @@ fun AppsUsageScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -232,6 +248,12 @@ fun AppsUsageScreen(
                                     )
                                     if (item.isVpnApp) {
                                         GlassBadge(text = "VPN", color = p.success)
+                                    }
+                                    if (item.liveSpeedBps > 0L) {
+                                        GlassBadge(
+                                            text = "⚡ ${UnitFormatter.formatBytes(item.liveSpeedBps, speedUnit, lang, isSpeed = true)}",
+                                            color = p.success
+                                        )
                                     }
                                 }
                                 Text(
@@ -302,6 +324,9 @@ fun SpeedTestScreen(
     val iranList = remember(servers) { servers.filter { it.isIran } }
     val globalList = remember(servers) { servers.filter { !it.isIran } }
 
+    // واحد نمایش اختصاصی صفحه تست سرعت (در صورت انتخاب نشدن، از واحد پیش فرض برنامه استفاده می شود)
+    val activeUnit = config.testUnit ?: speedUnit
+
     val gaugeSpeedBps = when {
         state.isRunning -> state.currentBytesPerSec
         state.downloadBytesPerSec > 0L -> state.downloadBytesPerSec
@@ -328,7 +353,7 @@ fun SpeedTestScreen(
             }
         )
 
-        // کارت اصلی تست سرعت به همراه درجه آنالوگ مدرن بدون تداخل
+        // کارت اصلی تست سرعت: درجه آنالوگ مدرن + عدد بدون کادر در زیر آن + کارت مشخصات سرور و فاصله
         GlassCard(accentColor = p.primary) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -347,68 +372,13 @@ fun SpeedTestScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // درجه آنالوگ مدرن و بدون هیچ تداخلی با عدد پایینش
+                // درجه آنالوگ مدرن بدون هیچ کادر یا تداخل با عدد زیر آن
                 ModernAnalogSpeedometer(
                     speedBytesPerSec = gaugeSpeedBps,
-                    speedUnit = speedUnit,
+                    displayUnit = activeUnit,
                     lang = lang,
                     isUploadPhase = isUploadStage
                 )
-
-                // کارت نمایش نام سرور متصل، کشور، شهر، آی اس پی و فاصله کیلومتری
-                if (state.activeServerName.isNotBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(p.glassSurfaceStrong)
-                            .border(1.dp, p.glassBorder.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        ServerDetailRow(
-                            label = if (isFa) "سرور متصل" else "Connected Server",
-                            value = state.activeServerName,
-                            accent = p.primary
-                        )
-                        if (state.serverCountry.isNotBlank()) {
-                            val locVal = if (state.serverCity.isNotBlank()) {
-                                "${state.serverCountry} (${state.serverCity})"
-                            } else {
-                                state.serverCountry
-                            }
-                            ServerDetailRow(
-                                label = if (isFa) "کشور و شهر سرور" else "Server Location",
-                                value = locVal,
-                                accent = p.textPrimary
-                            )
-                        }
-                        if (state.userIsp.isNotBlank()) {
-                            val ispVal = if (state.userLocation.isNotBlank()) {
-                                "${state.userIsp} • ${state.userLocation}"
-                            } else {
-                                state.userIsp
-                            }
-                            ServerDetailRow(
-                                label = if (isFa) "سرویس‌دهنده (ISP)" else "Your ISP",
-                                value = ispVal,
-                                accent = p.textSecondary
-                            )
-                        }
-                        if (state.distanceKm != null) {
-                            val distText = if (isFa) {
-                                "حدود \u200E${state.distanceKm} کیلومتر"
-                            } else {
-                                "~${state.distanceKm} km"
-                            }
-                            ServerDetailRow(
-                                label = if (isFa) "فاصله تا سرور" else "Distance to Server",
-                                value = distText,
-                                accent = p.success
-                            )
-                        }
-                    }
-                }
 
                 if (state.isRunning) {
                     LinearProgressIndicator(
@@ -420,6 +390,65 @@ fun SpeedTestScreen(
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
                     )
+                }
+
+                // کارت مشخصات سرور متصل، کشور، شهر، آی اس پی و فاصله جغرافیایی بر حسب کیلومتر
+                if (state.activeServerName.isNotBlank() || state.userIsp.isNotBlank() || state.distanceKm != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(p.glassSurfaceStrong)
+                            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (state.activeServerName.isNotBlank()) {
+                            ServerMetaRow(
+                                label = if (isFa) "سرور متصل" else "Connected Server",
+                                value = state.activeServerName,
+                                valueColor = p.primary
+                            )
+                        }
+                        if (state.serverCountry.isNotBlank() || state.serverCity.isNotBlank()) {
+                            val locVal = when {
+                                state.serverCountry.isNotBlank() && state.serverCity.isNotBlank() &&
+                                    !state.serverCountry.equals(state.serverCity, ignoreCase = true) ->
+                                    "${state.serverCountry} (${state.serverCity})"
+                                state.serverCountry.isNotBlank() -> state.serverCountry
+                                else -> state.serverCity
+                            }
+                            ServerMetaRow(
+                                label = if (isFa) "کشور و شهر سرور" else "Server Country & City",
+                                value = locVal,
+                                valueColor = p.textPrimary
+                            )
+                        }
+                        if (state.userIsp.isNotBlank()) {
+                            val ispText = if (state.userLocation.isNotBlank()) {
+                                "${state.userIsp} (${state.userLocation})"
+                            } else {
+                                state.userIsp
+                            }
+                            ServerMetaRow(
+                                label = if (isFa) "سرویس‌دهنده (ISP)" else "Your ISP",
+                                value = ispText,
+                                valueColor = p.textPrimary
+                            )
+                        }
+                        if (state.distanceKm != null) {
+                            val distStr = if (isFa) {
+                                "حدود \u200E${state.distanceKm} کیلومتر"
+                            } else {
+                                "~${state.distanceKm} km"
+                            }
+                            ServerMetaRow(
+                                label = if (isFa) "فاصله تا سرور" else "Distance to Server",
+                                value = distStr,
+                                valueColor = p.success
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -452,13 +481,13 @@ fun SpeedTestScreen(
                 ) {
                     ResultPill(
                         label = "↓ ${strings.download}",
-                        value = UnitFormatter.formatBytes(state.downloadBytesPerSec, speedUnit, lang, isSpeed = true),
+                        value = UnitFormatter.formatBytes(state.downloadBytesPerSec, activeUnit, lang, isSpeed = true),
                         color = Color(0xFF22C55E),
                         modifier = Modifier.weight(1f)
                     )
                     ResultPill(
                         label = "↑ ${strings.upload}",
-                        value = UnitFormatter.formatBytes(state.uploadBytesPerSec, speedUnit, lang, isSpeed = true),
+                        value = UnitFormatter.formatBytes(state.uploadBytesPerSec, activeUnit, lang, isSpeed = true),
                         color = Color(0xFFF97316),
                         modifier = Modifier.weight(1f)
                     )
@@ -483,7 +512,7 @@ fun SpeedTestScreen(
             }
         }
 
-        // انتخاب سرور: دکمه های هوشمند ایران و خارج + انتخاب دستی
+        // انتخاب سرور: دو گزینه هوشمند نزدیک ترین سرور ایران و خارج + لیست دستی
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(strings.selectServer, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -493,13 +522,13 @@ fun SpeedTestScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassChip(
-                        text = if (isFa) "هوشمند • نزدیک‌ترین ایران" else "Auto • Nearest Iran",
+                        text = if (isFa) "اتوماتیک • نزدیک‌ترین ایران" else "Auto • Nearest Iran",
                         selected = config.serverId == SpeedTestEngine.AUTO_IRAN_ID,
                         onClick = { onConfigChange(config.copy(serverId = SpeedTestEngine.AUTO_IRAN_ID)) },
                         modifier = Modifier.weight(1f)
                     )
                     GlassChip(
-                        text = if (isFa) "هوشمند • نزدیک‌ترین خارج" else "Auto • Nearest Global",
+                        text = if (isFa) "اتوماتیک • نزدیک‌ترین خارج" else "Auto • Nearest Global",
                         selected = config.serverId == SpeedTestEngine.AUTO_GLOBAL_ID,
                         onClick = { onConfigChange(config.copy(serverId = SpeedTestEngine.AUTO_GLOBAL_ID)) },
                         modifier = Modifier.weight(1f)
@@ -540,9 +569,37 @@ fun SpeedTestScreen(
             }
         }
 
-        // تنظیمات حالت تست، حجم فایل و تعداد کانکشن
+        // تنظیمات اختصاصی تست سرعت (واحد سرعت، حالت، حجم فایل و تعداد کانکشن)
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isFa) "واحد نمایش تست سرعت" else "Speed Test Unit",
+                    color = p.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val unitOptions = listOf(
+                        null to (if (isFa) "خودکار" else "Auto"),
+                        DisplayUnit.KILOBYTE to (if (isFa) "کیلوبایت (KB/s)" else "KB/s"),
+                        DisplayUnit.KILOBIT to (if (isFa) "کیلوبیت (Kbps)" else "Kbps"),
+                        DisplayUnit.MEGABYTE to (if (isFa) "مگابایت (MB/s)" else "MB/s"),
+                        DisplayUnit.MEGABIT to (if (isFa) "مگابیت (Mbps)" else "Mbps")
+                    )
+                    unitOptions.forEach { (unitOpt, lbl) ->
+                        GlassChip(
+                            text = lbl,
+                            selected = config.testUnit == unitOpt,
+                            onClick = { onConfigChange(config.copy(testUnit = unitOpt)) }
+                        )
+                    }
+                }
+
                 Text(
                     text = if (isFa) "حالت تست سرعت" else "Test Mode",
                     color = p.textPrimary,
@@ -626,7 +683,7 @@ fun SpeedTestScreen(
             }
         }
 
-        // تست پینگ و جیتر آی پی یا دی ان اس دلخواه
+        // پینگ و جیتر آی پی یا دی ان اس دلخواه
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.customPingTitle, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -675,10 +732,10 @@ fun SpeedTestScreen(
 }
 
 @Composable
-private fun ServerDetailRow(
+private fun ServerMetaRow(
     label: String,
     value: String,
-    accent: Color
+    valueColor: Color
 ) {
     val p = LocalGlassPalette.current
     Row(
@@ -689,46 +746,75 @@ private fun ServerDetailRow(
         Text(
             text = label,
             color = p.textSecondary,
-            fontSize = 11.sp
+            fontSize = 11.sp,
+            modifier = Modifier.padding(end = 8.dp)
         )
         Text(
             text = value,
-            color = accent,
+            color = valueColor,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 /**
- * درجه تست سرعت آنالوگ مدرن و شیشه ای با صفحه عقربه ای کامل و کادر عددی مجزا در پایین (بدون هیچ تداخل)
+ * درجه آنالوگ مدرن با عقربه مخروطی براق، مقیاس هماهنگ با واحد انتخابی
+ * و نمایش عدد سرعت به صورت کاملاً تمیز و بدون کادر در زیر عقربه (بدون هیچ تداخلی)
  */
 @Composable
 private fun ModernAnalogSpeedometer(
     speedBytesPerSec: Long,
-    speedUnit: DisplayUnit,
+    displayUnit: DisplayUnit,
     lang: AppLanguage,
     isUploadPhase: Boolean
 ) {
     val p = LocalGlassPalette.current
-    val stops = remember { listOf(0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0) }
-    val mbps = (speedBytesPerSec.coerceAtLeast(0L) * 8.0) / 1_000_000.0
 
-    val targetFraction = remember(mbps) {
+    val (valueInScale, stops, labels, scaleLabel) = remember(speedBytesPerSec, displayUnit) {
+        val safe = speedBytesPerSec.coerceAtLeast(0L).toDouble()
+        when (displayUnit) {
+            DisplayUnit.KILOBYTE -> Quad(
+                safe / 1024.0,
+                listOf(0.0, 50.0, 200.0, 500.0, 1024.0, 2560.0, 5120.0, 10240.0, 25600.0),
+                listOf("0", "50", "200", "500", "1K", "2.5K", "5K", "10K", "25K"),
+                "KB/s"
+            )
+            DisplayUnit.KILOBIT -> Quad(
+                (safe * 8.0) / 1000.0,
+                listOf(0.0, 500.0, 2000.0, 5000.0, 10000.0, 25000.0, 50000.0, 100000.0, 250000.0),
+                listOf("0", "500", "2K", "5K", "10K", "25K", "50K", "100K", "250K"),
+                "Kbps"
+            )
+            DisplayUnit.MEGABYTE, DisplayUnit.AUTO_BYTE, DisplayUnit.GIGABYTE -> Quad(
+                safe / (1024.0 * 1024.0),
+                listOf(0.0, 0.25, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0),
+                listOf("0", "0.2", "1", "2.5", "5", "10", "25", "50", "100"),
+                "MB/s"
+            )
+            DisplayUnit.MEGABIT, DisplayUnit.AUTO_BIT, DisplayUnit.GIGABIT -> Quad(
+                (safe * 8.0) / 1_000_000.0,
+                listOf(0.0, 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0),
+                listOf("0", "1", "5", "10", "25", "50", "100", "250", "500"),
+                "Mbps"
+            )
+        }
+    }
+
+    val targetFraction = remember(valueInScale, stops) {
         when {
-            mbps <= 0.0 -> 0f
-            mbps >= stops.last() -> 1f
+            valueInScale <= 0.0 -> 0f
+            valueInScale >= stops.last() -> 1f
             else -> {
                 var idx = 0
-                while (idx < stops.size - 2 && mbps > stops[idx + 1]) {
+                while (idx < stops.size - 2 && valueInScale > stops[idx + 1]) {
                     idx++
                 }
                 val segStart = stops[idx]
                 val segEnd = stops[idx + 1]
-                val segFrac = ((mbps - segStart) / (segEnd - segStart)).coerceIn(0.0, 1.0)
+                val segFrac = ((valueInScale - segStart) / (segEnd - segStart)).coerceIn(0.0, 1.0)
                 ((idx.toDouble() + segFrac) / (stops.size - 1).toDouble()).toFloat()
             }
         }
@@ -736,193 +822,192 @@ private fun ModernAnalogSpeedometer(
 
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = tween(durationMillis = 280),
+        animationSpec = tween(durationMillis = 300),
         label = "modern_analog_needle"
     )
 
     val activeColor = if (isUploadPhase) Color(0xFFF97316) else Color(0xFF22C55E)
-    val labelTextColor = p.textPrimary.copy(alpha = 0.85f).toArgb()
+    val tickTextColor = p.textPrimary.copy(alpha = 0.78f).toArgb()
+    val scaleSubColor = p.textSecondary.toArgb()
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // بخش بالایی: صفحه دایره ای عقربه آنالوگ (کاملاً جدا از کادر عدد پایین)
-        Box(
-            modifier = Modifier.size(248.dp, 188.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height * 0.60f
-                val radius = minOf(size.width * 0.43f, size.height * 0.56f)
-                val startAngle = 150f
-                val sweepTotal = 240f
-                val arcTopLeft = Offset(cx - radius, cy - radius)
-                val arcSize = Size(radius * 2f, radius * 2f)
+        Canvas(modifier = Modifier.size(242.dp, 188.dp)) {
+            val centerX = size.width / 2f
+            val centerY = size.height * 0.57f
+            val radius = minOf(size.width * 0.43f, size.height * 0.50f)
+            val startAngle = 145f
+            val sweepTotal = 250f
+            val arcTopLeft = Offset(centerX - radius, centerY - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
 
-                // حلقه خارجی فلزی-شیشه ای
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            activeColor.copy(alpha = if (p.isDark) 0.16f else 0.10f),
-                            if (p.isDark) Color(0x44030712) else Color(0x66FFFFFF)
-                        ),
-                        center = Offset(cx, cy),
-                        radius = radius * 1.10f
+            // صفحه داخلی شیشه ای با هاله ظریف
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        activeColor.copy(alpha = if (p.isDark) 0.14f else 0.10f),
+                        if (p.isDark) Color(0x44000000) else Color(0x55FFFFFF)
                     ),
-                    radius = radius * 1.08f,
-                    center = Offset(cx, cy)
-                )
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        listOf(p.glassRimTop.copy(alpha = 0.7f), p.glassBorder.copy(alpha = 0.35f), activeColor.copy(alpha = 0.5f))
-                    ),
-                    radius = radius * 1.08f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
+                    center = Offset(centerX, centerY),
+                    radius = radius * 1.08f
+                ),
+                radius = radius * 1.04f,
+                center = Offset(centerX, centerY)
+            )
 
-                // مسیر پس زمینه کمان
+            // حلقه ظریف بیرونی
+            drawCircle(
+                color = p.glassRimTop.copy(alpha = if (p.isDark) 0.22f else 0.55f),
+                radius = radius * 1.04f,
+                center = Offset(centerX, centerY),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            // کمان پس زمینه مقیاس
+            drawArc(
+                color = p.glassSurfaceStrong,
+                startAngle = startAngle,
+                sweepAngle = sweepTotal,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // کمان فعال درخشان تا نوک عقربه
+            val activeSweep = sweepTotal * animatedFraction
+            if (activeSweep > 0.5f) {
                 drawArc(
-                    color = if (p.isDark) Color(0x33FFFFFF) else Color(0x280F172A),
+                    color = activeColor.copy(alpha = 0.25f),
                     startAngle = startAngle,
-                    sweepAngle = sweepTotal,
+                    sweepAngle = activeSweep,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round)
                 )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(p.primary, activeColor, activeColor),
+                        center = Offset(centerX, centerY)
+                    ),
+                    startAngle = startAngle,
+                    sweepAngle = activeSweep,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
 
-                // کمان درخشان فعال
-                val activeSweep = sweepTotal * animatedFraction
-                if (activeSweep > 0.5f) {
-                    drawArc(
-                        color = activeColor.copy(alpha = 0.28f),
-                        startAngle = startAngle,
-                        sweepAngle = activeSweep,
-                        useCenter = false,
-                        topLeft = arcTopLeft,
-                        size = arcSize,
-                        style = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(p.primary, activeColor, activeColor),
-                            center = Offset(cx, cy)
-                        ),
-                        startAngle = startAngle,
-                        sweepAngle = activeSweep,
-                        useCenter = false,
-                        topLeft = arcTopLeft,
-                        size = arcSize,
-                        style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
+            val numPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = tickTextColor
+                textSize = 9.5.sp.toPx()
+                textAlign = AndroidPaint.Align.CENTER
+                typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
+            }
 
-                // خط کشی درجات و اعداد مقیاس Mbps
-                val textPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color = labelTextColor
-                    textSize = 9.5.sp.toPx()
-                    textAlign = AndroidPaint.Align.CENTER
-                    typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
-                }
-
-                val totalTicks = (stops.size - 1) * 4
-                for (t in 0..totalTicks) {
-                    val deg = startAngle + (t.toFloat() / totalTicks.toFloat()) * sweepTotal
-                    val rad = deg * PI / 180.0
-                    val isMajor = t % 4 == 0
-                    val outerR = radius - 10.dp.toPx()
-                    val innerR = if (isMajor) outerR - 9.dp.toPx() else outerR - 4.5.dp.toPx()
-                    val tickRatio = t.toFloat() / totalTicks.toFloat()
-                    val tickLit = tickRatio <= animatedFraction + 0.01f
-
-                    drawLine(
-                        color = when {
-                            tickLit -> activeColor
-                            isMajor -> p.textPrimary.copy(alpha = 0.72f)
-                            else -> p.textSecondary.copy(alpha = 0.42f)
-                        },
-                        start = Offset(cx + (cos(rad) * innerR).toFloat(), cy + (sin(rad) * innerR).toFloat()),
-                        end = Offset(cx + (cos(rad) * outerR).toFloat(), cy + (sin(rad) * outerR).toFloat()),
-                        strokeWidth = if (isMajor) 2.2.dp.toPx() else 1.1.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-
-                    if (isMajor) {
-                        val stopVal = stops[t / 4].toInt().toString()
-                        val labelR = innerR - 13.dp.toPx()
-                        val lx = cx + (cos(rad) * labelR).toFloat()
-                        val ly = cy + (sin(rad) * labelR).toFloat() + 3.5.dp.toPx()
-                        drawContext.canvas.nativeCanvas.drawText(stopVal, lx, ly, textPaint)
-                    }
-                }
-
-                // رسم عقربه مدرن مثلثی نوک تیز با هاله نورانی
-                val needleDeg = startAngle + activeSweep
-                val needleRad = needleDeg * PI / 180.0
-                val perpRad = needleRad + PI / 2.0
-                val needleLen = radius - 22.dp.toPx()
-                val tailLen = 14.dp.toPx()
-                val baseHalfW = 4.2.dp.toPx()
-
-                val tip = Offset(cx + (cos(needleRad) * needleLen).toFloat(), cy + (sin(needleRad) * needleLen).toFloat())
-                val tail = Offset(cx - (cos(needleRad) * tailLen).toFloat(), cy - (sin(needleRad) * tailLen).toFloat())
-                val sideL = Offset(cx + (cos(perpRad) * baseHalfW).toFloat(), cy + (sin(perpRad) * baseHalfW).toFloat())
-                val sideR = Offset(cx - (cos(perpRad) * baseHalfW).toFloat(), cy - (sin(perpRad) * baseHalfW).toFloat())
+            // خط کشی درجات و اعداد مقیاس
+            val totalMinor = (stops.size - 1) * 4
+            for (t in 0..totalMinor) {
+                val deg = startAngle + (t.toFloat() / totalMinor.toFloat()) * sweepTotal
+                val rad = deg * PI / 180.0
+                val isMajor = t % 4 == 0
+                val outerR = radius - 8.dp.toPx()
+                val innerR = if (isMajor) outerR - 9.dp.toPx() else outerR - 4.5.dp.toPx()
 
                 drawLine(
-                    color = activeColor.copy(alpha = 0.32f),
-                    start = tail,
-                    end = tip,
-                    strokeWidth = 8.dp.toPx(),
+                    color = if (isMajor) p.textPrimary.copy(alpha = 0.88f) else p.textSecondary.copy(alpha = 0.42f),
+                    start = Offset(
+                        centerX + (cos(rad) * innerR).toFloat(),
+                        centerY + (sin(rad) * innerR).toFloat()
+                    ),
+                    end = Offset(
+                        centerX + (cos(rad) * outerR).toFloat(),
+                        centerY + (sin(rad) * outerR).toFloat()
+                    ),
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
                     cap = StrokeCap.Round
                 )
 
-                val needlePath = Path().apply {
-                    moveTo(tip.x, tip.y)
-                    lineTo(sideL.x, sideL.y)
-                    lineTo(tail.x, tail.y)
-                    lineTo(sideR.x, sideR.y)
-                    close()
+                if (isMajor) {
+                    val labelR = innerR - 12.dp.toPx()
+                    val lx = centerX + (cos(rad) * labelR).toFloat()
+                    val ly = centerY + (sin(rad) * labelR).toFloat() + 3.2.dp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText(labels[t / 4], lx, ly, numPaint)
                 }
-                drawPath(path = needlePath, color = activeColor)
-
-                // محور مرکزی دو لایه مدرن
-                drawCircle(color = p.textPrimary, radius = 8.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(color = p.bgTop, radius = 5.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(color = activeColor, radius = 3.dp.toPx(), center = Offset(cx, cy))
-
-                // برچسب کوچک مقیاس داخل بخش خالی زیر محور
-                val unitPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color = p.textSecondary.toArgb()
-                    textSize = 9.sp.toPx()
-                    textAlign = AndroidPaint.Align.CENTER
-                    typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
-                }
-                drawContext.canvas.nativeCanvas.drawText("Mbps", cx, cy + 28.dp.toPx(), unitPaint)
             }
+
+            // برچسب کوچک واحد مقیاس داخل فضای خالی پایین صفحه عقربه
+            val unitPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = scaleSubColor
+                textSize = 10.5.sp.toPx()
+                textAlign = AndroidPaint.Align.CENTER
+                typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                scaleLabel,
+                centerX,
+                centerY + radius * 0.46f,
+                unitPaint
+            )
+
+            // عقربه مخروطی مدرن با هاله نوری
+            val needleDeg = startAngle + activeSweep
+            val needleRad = needleDeg * PI / 180.0
+            val perpRad = needleRad + PI / 2.0
+            val tipLen = radius - 18.dp.toPx()
+            val tailLen = 13.dp.toPx()
+            val baseHalfW = 4.2.dp.toPx()
+
+            val tip = Offset(
+                centerX + (cos(needleRad) * tipLen).toFloat(),
+                centerY + (sin(needleRad) * tipLen).toFloat()
+            )
+            val tailLeft = Offset(
+                centerX - (cos(needleRad) * tailLen).toFloat() + (cos(perpRad) * baseHalfW).toFloat(),
+                centerY - (sin(needleRad) * tailLen).toFloat() + (sin(perpRad) * baseHalfW).toFloat()
+            )
+            val tailRight = Offset(
+                centerX - (cos(needleRad) * tailLen).toFloat() - (cos(perpRad) * baseHalfW).toFloat(),
+                centerY - (sin(needleRad) * tailLen).toFloat() - (sin(perpRad) * baseHalfW).toFloat()
+            )
+
+            val needlePath = Path().apply {
+                moveTo(tip.x, tip.y)
+                lineTo(tailLeft.x, tailLeft.y)
+                lineTo(tailRight.x, tailRight.y)
+                close()
+            }
+
+            drawLine(
+                color = activeColor.copy(alpha = 0.34f),
+                start = Offset(centerX, centerY),
+                end = tip,
+                strokeWidth = 7.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawPath(path = needlePath, color = activeColor)
+
+            // محور مرکزی عقربه
+            drawCircle(color = p.textPrimary, radius = 8.dp.toPx(), center = Offset(centerX, centerY))
+            drawCircle(color = activeColor, radius = 4.5.dp.toPx(), center = Offset(centerX, centerY))
+            drawCircle(color = Color.White, radius = 1.8.dp.toPx(), center = Offset(centerX, centerY))
         }
 
-        // کادر عددی شیشه ای کاملاً مجزا زیر صفحه عقربه (بدون هیچ تداخلی با عقربه یا اعداد)
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(activeColor.copy(alpha = if (p.isDark) 0.16f else 0.12f))
-                .border(1.2.dp, activeColor.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 22.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = UnitFormatter.formatBytes(speedBytesPerSec, speedUnit, lang, isSpeed = true),
-                color = p.textPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-        }
+        // عدد دقیق سرعت زیر عقربه، کاملاً بدون کادر و بدون حاشیه
+        Text(
+            text = UnitFormatter.formatBytes(speedBytesPerSec, displayUnit, lang, isSpeed = true),
+            color = p.textPrimary,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun ResultPill(
