@@ -48,7 +48,6 @@ class DisplayConfigManager(context: Context) {
     )
 
     init {
-        // انتقال یکباره مکان نوار شناور از زیر دوربین به کنار ساعت (سمت راست بالا)
         if (prefs.getInt("overlay_pos_ver", 0) < 2) {
             prefs.edit()
                 .putInt("overlay_pos_ver", 2)
@@ -97,9 +96,10 @@ class DisplayConfigManager(context: Context) {
         floatingTopY = DEFAULT_OVERLAY_TOP_Y
     }
 
-    var vpnWifiDivisor: Float
-        get() = prefs.getFloat("vpn_wifi_divisor", 2.0f).coerceIn(1.0f, 3.0f)
-        set(value) = prefs.edit().putFloat("vpn_wifi_divisor", value.coerceIn(1.0f, 3.0f)).apply()
+    // نسبت کالیبراسیون کاملاً خودکار و مخفی بین سرعت لحظه ای و شمارنده فیزیکی هسته اندروید
+    var autoVpnWifiRatio: Float
+        get() = prefs.getFloat("auto_vpn_wifi_ratio", 2.0f).coerceIn(1.0f, 3.0f)
+        set(value) = prefs.edit().putFloat("auto_vpn_wifi_ratio", value.coerceIn(1.0f, 3.0f)).apply()
 
     var refreshInterval: RefreshInterval
         get() = runCatching {
