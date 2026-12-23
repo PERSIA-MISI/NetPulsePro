@@ -53,10 +53,6 @@ private data class TimeSlotBucket(
     val txBytes: Long
 )
 
-/**
- * پل مشترک با جداسازی کامل حافظه موقت هسته و شمارنده دستی، و صفرسازی تمیز هنگام همگام سازی هسته
- * تا هیچ ته‌مانده آپلود شبح (Ghost TX) انباشته نشود.
- */
 object LiveTrafficBridge {
     private val lock = Any()
 
@@ -93,10 +89,6 @@ object LiveTrafficBridge {
         }
     }
 
-    /**
-     * به محض ثبت آمار رسمی از کارت شبکه فیزیکی هسته، پیش نمایش موقت همان شبکه کامل صفر می شود
-     * تا هیچ خطای تجمعی یا آپلود شبح باقی نماند.
-     */
     fun onKernelFlushed(wifiFlushed: Boolean, mobileFlushed: Boolean) {
         synchronized(lock) {
             if (wifiFlushed) {
@@ -188,49 +180,49 @@ class CoreTrafficEngine(
     private var cachedVpnUids: Set<Int> = emptySet()
     private var lastVpnScanTime: Long = 0L
 
+    // کش سبک 3 ثانیه ای برای وضعیت شبکه جهت کاهش تماس های مکرر با ConnectivityManager و مصرف باتری
+    @Volatile private var lastNetStateTime: Long = 0L
+    @Volatile private var cachedVpnActive: Boolean = false
+    @Volatile private var cachedActivePhysical: NetworkFilter = NetworkFilter.ALL
+
     private val appPrevTotals = mutableMapOf<Int, Pair<Long, Long>>()
     private val appLastRange = mutableMapOf<String, TimeRange>()
 
-    fun isVpnActive(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            cm.allNetworks.any { net ->
-                val caps = cm.getNetworkCapabilities(net)
-                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            cm.getNetworkInfo(ConnectivityManager.TYPE_VPN)?.isConnected == true
-        }
-    }
+    private fun refreshNetworkStateIfStale(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNetStateTime < 2500L) return
+        lastNetStateTime = now
 
-    fun getActivePhysicalNetwork(): NetworkFilter {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return NetworkFilter.ALL
-
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            var vpn = false
+            var phys = NetworkFilter.ALL
             val active = cm.activeNetwork
             val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
             if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return NetworkFilter.WIFI
-                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return NetworkFilter.MOBILE
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) phys = NetworkFilter.WIFI
+                else if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) phys = NetworkFilter.MOBILE
             }
             for (net in cm.allNetworks) {
                 val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                ) return NetworkFilter.WIFI
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                ) return NetworkFilter.MOBILE
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    vpn = true
+                    continue
+                }
+                if (phys == NetworkFilter.ALL && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) phys = NetworkFilter.WIFI
+                    else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) phys = NetworkFilter.MOBILE
+                }
             }
-            return NetworkFilter.ALL
+            cachedVpnActive = vpn
+            cachedActivePhysical = phys
         } else {
             @Suppress("DEPRECATION")
-            val info = cm.activeNetworkInfo ?: return NetworkFilter.ALL
+            cachedVpnActive = cm.getNetworkInfo(ConnectivityManager.TYPE_VPN)?.isConnected == true
             @Suppress("DEPRECATION")
-            return when (info.type) {
+            val info = cm.activeNetworkInfo
+            @Suppress("DEPRECATION")
+            cachedActivePhysical = when (info?.type) {
                 ConnectivityManager.TYPE_WIFI -> NetworkFilter.WIFI
                 ConnectivityManager.TYPE_MOBILE -> NetworkFilter.MOBILE
                 else -> NetworkFilter.ALL
@@ -238,9 +230,19 @@ class CoreTrafficEngine(
         }
     }
 
+    fun isVpnActive(forceRefresh: Boolean = false): Boolean {
+        refreshNetworkStateIfStale(forceRefresh)
+        return cachedVpnActive
+    }
+
+    fun getActivePhysicalNetwork(forceRefresh: Boolean = false): NetworkFilter {
+        refreshNetworkStateIfStale(forceRefresh)
+        return cachedActivePhysical
+    }
+
     fun getVpnAppUids(): Set<Int> {
         val now = System.currentTimeMillis()
-        if (cachedVpnUids.isNotEmpty() && now - lastVpnScanTime < 60_000L) {
+        if (cachedVpnUids.isNotEmpty() && now - lastVpnScanTime < 120_000L) {
             return cachedVpnUids
         }
         val uids = mutableSetOf<Int>()
@@ -318,11 +320,13 @@ class CoreTrafficEngine(
         return Pair((dTotalRx - dMobRx).coerceAtLeast(0L), (dTotalTx - dMobTx).coerceAtLeast(0L))
     }
 
+    /**
+     * فیلتر هوشمند فیلترشکن به صورت کاملاً خودکار و دائمی در هسته برنامه نهفته است
+     */
     fun computeCleanLiveDeltas(
         prev: PhysicalCounterSample,
         curr: PhysicalCounterSample,
-        vpnActive: Boolean,
-        smartFilter: Boolean
+        vpnActive: Boolean
     ): CombinedTraffic {
         if (!prev.valid || !curr.valid || prev.fromProcNetDev != curr.fromProcNetDev) {
             return CombinedTraffic()
@@ -359,7 +363,7 @@ class CoreTrafficEngine(
         var dWifiRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
         var dWifiTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
 
-        if (vpnActive && smartFilter) {
+        if (vpnActive) {
             val rxDiv = displayConfig.autoVpnWifiRxRatio.toDouble().coerceIn(1.0, 4.0)
             val txDiv = displayConfig.autoVpnWifiTxRatio.toDouble().coerceIn(1.0, 4.0)
             if (rxDiv > 1.05) dWifiRx = (dWifiRx.toDouble() / rxDiv).toLong()
@@ -521,7 +525,6 @@ class CoreTrafficEngine(
             db.queryRange("core_hourly", start, now)
         }
 
-        // قفل صعودی فقط روی آمار تاییدشده هسته اعمال می شود و سپس پیش نمایش زنده به آن اضافه می گردد
         val stableConfirmed = LiveTrafficBridge.stabilizeMonotonic(range, start, confirmed)
         return CombinedTraffic(
             wifi = TrafficBytes(
@@ -742,7 +745,6 @@ class CoreTrafficEngine(
             ?: return emptyList()
 
         val vpnUids = getVpnAppUids()
-        val smartFilter = prefs.vpnSmartFilter
         val slotMap = LinkedHashMap<Pair<Long, Long>, LongArray>()
 
         var loaded = readDetailsIntoMap(nsm, networkType, null, start, end, vpnUids, slotMap)
@@ -757,8 +759,8 @@ class CoreTrafficEngine(
 
         val result = ArrayList<TimeSlotBucket>(slotMap.size)
         for ((window, arr) in slotMap) {
-            val finalRx = deduplicateVpnPair(arr[0], arr[2], smartFilter)
-            val finalTx = deduplicateVpnPair(arr[1], arr[3], smartFilter)
+            val finalRx = deduplicateVpnPair(arr[0], arr[2])
+            val finalTx = deduplicateVpnPair(arr[1], arr[3])
             if (finalRx > 0L || finalTx > 0L) {
                 result.add(TimeSlotBucket(window.first, window.second, finalRx, finalTx))
             }
@@ -766,9 +768,9 @@ class CoreTrafficEngine(
         return result
     }
 
-    private fun deduplicateVpnPair(vpnBytes: Long, otherBytes: Long, smartFilter: Boolean): Long {
+    private fun deduplicateVpnPair(vpnBytes: Long, otherBytes: Long): Long {
         val rawSum = vpnBytes + otherBytes
-        if (!smartFilter || vpnBytes < 64L * 1024L || otherBytes < 64L * 1024L) return rawSum
+        if (vpnBytes < 64L * 1024L || otherBytes < 64L * 1024L) return rawSum
         val smaller = minOf(vpnBytes, otherBytes).toDouble()
         val larger = maxOf(vpnBytes, otherBytes).toDouble()
         return if (smaller / larger >= 0.45) maxOf(vpnBytes, otherBytes) else rawSum
