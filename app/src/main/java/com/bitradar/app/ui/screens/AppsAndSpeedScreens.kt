@@ -324,7 +324,6 @@ fun SpeedTestScreen(
     val iranList = remember(servers) { servers.filter { it.isIran } }
     val globalList = remember(servers) { servers.filter { !it.isIran } }
 
-    // واحد نمایش اختصاصی صفحه تست سرعت (در صورت انتخاب نشدن، از واحد پیش فرض برنامه استفاده می شود)
     val activeUnit = config.testUnit ?: speedUnit
 
     val gaugeSpeedBps = when {
@@ -353,7 +352,6 @@ fun SpeedTestScreen(
             }
         )
 
-        // کارت اصلی تست سرعت: درجه آنالوگ مدرن + عدد بدون کادر در زیر آن + کارت مشخصات سرور و فاصله
         GlassCard(accentColor = p.primary) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -372,7 +370,7 @@ fun SpeedTestScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // درجه آنالوگ مدرن بدون هیچ کادر یا تداخل با عدد زیر آن
+                // درجه آنالوگ مدرن با فاصله ایمن و کاملاً جدا از عدد زیرش
                 ModernAnalogSpeedometer(
                     speedBytesPerSec = gaugeSpeedBps,
                     displayUnit = activeUnit,
@@ -392,7 +390,6 @@ fun SpeedTestScreen(
                     )
                 }
 
-                // کارت مشخصات سرور متصل، کشور، شهر، آی اس پی و فاصله جغرافیایی بر حسب کیلومتر
                 if (state.activeServerName.isNotBlank() || state.userIsp.isNotBlank() || state.distanceKm != null) {
                     Column(
                         modifier = Modifier
@@ -512,7 +509,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // انتخاب سرور: دو گزینه هوشمند نزدیک ترین سرور ایران و خارج + لیست دستی
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(strings.selectServer, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -569,7 +565,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // تنظیمات اختصاصی تست سرعت (واحد سرعت، حالت، حجم فایل و تعداد کانکشن)
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -683,7 +678,6 @@ fun SpeedTestScreen(
             }
         }
 
-        // پینگ و جیتر آی پی یا دی ان اس دلخواه
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.customPingTitle, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -761,8 +755,7 @@ private fun ServerMetaRow(
 }
 
 /**
- * درجه آنالوگ مدرن با عقربه مخروطی براق، مقیاس هماهنگ با واحد انتخابی
- * و نمایش عدد سرعت به صورت کاملاً تمیز و بدون کادر در زیر عقربه (بدون هیچ تداخلی)
+ * درجه آنالوگ مدرن با قرارگیری کاملاً محصور در کادر بالایی و فاصله ایمن تا متن سرعت زیرش
  */
 @Composable
 private fun ModernAnalogSpeedometer(
@@ -822,28 +815,28 @@ private fun ModernAnalogSpeedometer(
 
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = tween(durationMillis = 300),
+        animationSpec = tween(durationMillis = 280),
         label = "modern_analog_needle"
     )
 
     val activeColor = if (isUploadPhase) Color(0xFFF97316) else Color(0xFF22C55E)
-    val tickTextColor = p.textPrimary.copy(alpha = 0.78f).toArgb()
+    val tickTextColor = p.textPrimary.copy(alpha = 0.80f).toArgb()
     val scaleSubColor = p.textSecondary.toArgb()
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Canvas(modifier = Modifier.size(242.dp, 188.dp)) {
+        // ارتفاع 216dp با مرکز بالاتر (0.47) تا کل حلقه آنالوگ کاملاً داخل کادر بماند و با عدد پایین تداخل نکند
+        Canvas(modifier = Modifier.size(246.dp, 216.dp)) {
             val centerX = size.width / 2f
-            val centerY = size.height * 0.57f
-            val radius = minOf(size.width * 0.43f, size.height * 0.50f)
+            val centerY = size.height * 0.47f
+            val radius = minOf(size.width * 0.41f, size.height * 0.42f)
             val startAngle = 145f
             val sweepTotal = 250f
             val arcTopLeft = Offset(centerX - radius, centerY - radius)
             val arcSize = Size(radius * 2f, radius * 2f)
 
-            // صفحه داخلی شیشه ای با هاله ظریف
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -851,21 +844,19 @@ private fun ModernAnalogSpeedometer(
                         if (p.isDark) Color(0x44000000) else Color(0x55FFFFFF)
                     ),
                     center = Offset(centerX, centerY),
-                    radius = radius * 1.08f
+                    radius = radius * 1.06f
                 ),
                 radius = radius * 1.04f,
                 center = Offset(centerX, centerY)
             )
 
-            // حلقه ظریف بیرونی
             drawCircle(
-                color = p.glassRimTop.copy(alpha = if (p.isDark) 0.22f else 0.55f),
+                color = p.glassRimTop.copy(alpha = if (p.isDark) 0.24f else 0.55f),
                 radius = radius * 1.04f,
                 center = Offset(centerX, centerY),
                 style = Stroke(width = 1.2.dp.toPx())
             )
 
-            // کمان پس زمینه مقیاس
             drawArc(
                 color = p.glassSurfaceStrong,
                 startAngle = startAngle,
@@ -876,7 +867,6 @@ private fun ModernAnalogSpeedometer(
                 style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // کمان فعال درخشان تا نوک عقربه
             val activeSweep = sweepTotal * animatedFraction
             if (activeSweep > 0.5f) {
                 drawArc(
@@ -909,7 +899,6 @@ private fun ModernAnalogSpeedometer(
                 typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
             }
 
-            // خط کشی درجات و اعداد مقیاس
             val totalMinor = (stops.size - 1) * 4
             for (t in 0..totalMinor) {
                 val deg = startAngle + (t.toFloat() / totalMinor.toFloat()) * sweepTotal
@@ -940,7 +929,6 @@ private fun ModernAnalogSpeedometer(
                 }
             }
 
-            // برچسب کوچک واحد مقیاس داخل فضای خالی پایین صفحه عقربه
             val unitPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
                 color = scaleSubColor
                 textSize = 10.5.sp.toPx()
@@ -950,11 +938,10 @@ private fun ModernAnalogSpeedometer(
             drawContext.canvas.nativeCanvas.drawText(
                 scaleLabel,
                 centerX,
-                centerY + radius * 0.46f,
+                centerY + radius * 0.56f,
                 unitPaint
             )
 
-            // عقربه مخروطی مدرن با هاله نوری
             val needleDeg = startAngle + activeSweep
             val needleRad = needleDeg * PI / 180.0
             val perpRad = needleRad + PI / 2.0
@@ -991,13 +978,12 @@ private fun ModernAnalogSpeedometer(
             )
             drawPath(path = needlePath, color = activeColor)
 
-            // محور مرکزی عقربه
             drawCircle(color = p.textPrimary, radius = 8.dp.toPx(), center = Offset(centerX, centerY))
             drawCircle(color = activeColor, radius = 4.5.dp.toPx(), center = Offset(centerX, centerY))
             drawCircle(color = Color.White, radius = 1.8.dp.toPx(), center = Offset(centerX, centerY))
         }
 
-        // عدد دقیق سرعت زیر عقربه، کاملاً بدون کادر و بدون حاشیه
+        // نمایش تمیز و بدون کادر عدد سرعت با فاصله کافی زیر عقربه
         Text(
             text = UnitFormatter.formatBytes(speedBytesPerSec, displayUnit, lang, isSpeed = true),
             color = p.textPrimary,
