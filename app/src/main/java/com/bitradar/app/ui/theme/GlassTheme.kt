@@ -61,50 +61,50 @@ data class GlassPalette(
 
 val LocalGlassPalette = compositionLocalOf { pinkGlassDarkPalette() }
 
-// تم ۱: شیشه ای صورتی (حالت شب - رز مخملی عمیق با شیشه صورتی درخشان)
+// تم ۱: شیشه ای صورتی (حالت شب - رز تیره مخملی با شیشه صورتی شفاف و درخشان)
 private fun pinkGlassDarkPalette() = GlassPalette(
-    bgTop = Color(0xFF1A0714),
+    bgTop = Color(0xFF190714),
     bgMid = Color(0xFF2D0D24),
     bgBottom = Color(0xFF140511),
-    glowOne = Color(0x66EC4899),
-    glowTwo = Color(0x4DF472B6),
-    glassSurface = Color(0x18FFF1F5),
-    glassSurfaceStrong = Color(0x2AFFE4EC),
-    glassHighlight = Color(0x3CFFF0F5),
-    glassRimTop = Color(0xD6FFE4F0),
-    glassBorder = Color(0x70F472B6),
-    badgeBacking = Color(0xCC180612),
+    glowOne = Color(0x66F472B6),
+    glowTwo = Color(0x52EC4899),
+    glassSurface = Color(0x18FFE4F2),
+    glassSurfaceStrong = Color(0x2CFFE4F2),
+    glassHighlight = Color(0x3DFFF0F8),
+    glassRimTop = Color(0xE0FFD6EB),
+    glassBorder = Color(0x78F472B6),
+    badgeBacking = Color(0xCC1E0817),
     primary = Color(0xFFF472B6),
-    secondary = Color(0xFFFB7185),
-    success = Color(0xFF22C55E),
+    secondary = Color(0xFFF9A8D4),
+    success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
-    danger = Color(0xFFFF4D6D),
-    textPrimary = Color(0xFFFFF7FA),
-    textSecondary = Color(0xFFF3C6DA),
+    danger = Color(0xFFFB7185),
+    textPrimary = Color(0xFFFFF5FA),
+    textSecondary = Color(0xFFFBCFE8),
     isDark = true,
     isPureDark = false
 )
 
-// تم ۱: شیشه ای صورتی (حالت روز - صورتی شکوفه ای روشن و شیشه ای)
+// تم ۱: شیشه ای صورتی (حالت روز - صورتی پاستلی شفاف و مدرن با خوانایی بالا)
 private fun pinkGlassLightPalette() = GlassPalette(
     bgTop = Color(0xFFFBCFE8),
     bgMid = Color(0xFFFCE7F3),
-    bgBottom = Color(0xFFFDF2F8),
+    bgBottom = Color(0xFFFFE4E6),
     glowOne = Color(0x66F472B6),
     glowTwo = Color(0x55FB7185),
     glassSurface = Color(0x78FFFFFF),
-    glassSurfaceStrong = Color(0xB2FFFFFF),
-    glassHighlight = Color(0xECFFFFFF),
+    glassSurfaceStrong = Color(0xADFFFFFF),
+    glassHighlight = Color(0xEBFFFFFF),
     glassRimTop = Color(0xFFFFFFFF),
-    glassBorder = Color(0xB3EC4899),
+    glassBorder = Color(0xB8EC4899),
     badgeBacking = Color(0xEBFFFFFF),
     primary = Color(0xFFDB2777),
-    secondary = Color(0xFFE11D48),
+    secondary = Color(0xFFBE185D),
     success = Color(0xFF15803D),
     warning = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
-    textPrimary = Color(0xFF2B0A1B),
-    textSecondary = Color(0xFF6B2A48),
+    danger = Color(0xFFE11D48),
+    textPrimary = Color(0xFF2E0B1D),
+    textSecondary = Color(0xFF6B2147),
     isDark = false,
     isPureDark = false
 )
@@ -217,19 +217,20 @@ fun GlassBackground(content: @Composable BoxScope.() -> Unit) {
                 )
             )
     ) {
+        // هاله نوری نرم و یکنواخت پشت شیشه بدون هیچ خط یا دایره مزاحم
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(p.glowOne, Color.Transparent),
-                    center = Offset(size.width * 0.15f, size.height * 0.12f),
-                    radius = size.width * 0.85f
+                    center = Offset(size.width * 0.16f, size.height * 0.14f),
+                    radius = size.width * 0.88f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(p.glowTwo, Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.78f),
-                    radius = size.width * 0.90f
+                    center = Offset(size.width * 0.86f, size.height * 0.78f),
+                    radius = size.width * 0.92f
                 )
             )
         }
@@ -255,7 +256,7 @@ fun GlassCard(
                     colors = listOf(
                         p.glassHighlight,
                         p.glassSurface,
-                        if (p.isPureDark) Color(0x08FFFFFF) else p.glassSurface.copy(alpha = 0.20f)
+                        if (p.isPureDark) Color(0x08FFFFFF) else p.glassSurface.copy(alpha = 0.22f)
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(800f, 900f)
@@ -273,7 +274,7 @@ fun GlassCard(
                     path = sheen,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (p.isDark) (if (p.isPureDark) 0.08f else 0.15f) else 0.36f),
+                            Color.White.copy(alpha = if (p.isDark) (if (p.isPureDark) 0.08f else 0.15f) else 0.38f),
                             Color.Transparent
                         ),
                         start = Offset(0f, 0f),
@@ -298,9 +299,9 @@ fun GlassCard(
                 brush = Brush.linearGradient(
                     colors = listOf(
                         p.glassRimTop.copy(alpha = if (p.isPureDark) 0.55f else 0.85f),
-                        rimAccent.copy(alpha = 0.45f),
-                        Color.White.copy(alpha = if (p.isDark) 0.08f else 0.35f),
-                        rimAccent.copy(alpha = 0.60f)
+                        rimAccent.copy(alpha = 0.48f),
+                        Color.White.copy(alpha = if (p.isDark) 0.09f else 0.35f),
+                        rimAccent.copy(alpha = 0.62f)
                     )
                 ),
                 shape = shape
@@ -338,10 +339,10 @@ fun GlassButton(
     }
     val borderBrush = Brush.linearGradient(
         colors = listOf(
-            p.glassRimTop.copy(alpha = 0.75f),
+            p.glassRimTop.copy(alpha = 0.78f),
             when {
                 isDanger -> p.danger.copy(alpha = 0.85f)
-                isPrimary -> p.primary.copy(alpha = 0.85f)
+                isPrimary -> p.primary.copy(alpha = 0.88f)
                 else -> p.glassBorder
             }
         )
@@ -408,7 +409,7 @@ fun GlassChip(
     val borderBrush = if (selected) {
         Brush.linearGradient(listOf(p.glassRimTop, p.primary))
     } else {
-        Brush.linearGradient(listOf(p.glassRimTop.copy(alpha = 0.50f), p.glassBorder.copy(alpha = 0.40f)))
+        Brush.linearGradient(listOf(p.glassRimTop.copy(alpha = 0.52f), p.glassBorder.copy(alpha = 0.42f)))
     }
 
     Box(
@@ -419,7 +420,7 @@ fun GlassChip(
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (p.isDark) 0.14f else 0.40f),
+                            Color.White.copy(alpha = if (p.isDark) 0.15f else 0.40f),
                             Color.Transparent
                         ),
                         startY = 0f,
