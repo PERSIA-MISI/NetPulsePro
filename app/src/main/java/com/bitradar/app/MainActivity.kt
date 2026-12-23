@@ -1,8 +1,12 @@
 package com.bitradar.app
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,11 +91,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var radarEngine: SignalRadarEngine
 
     private var resumeTick by mutableIntStateOf(0)
+    private var isAppForeground by mutableStateOf(true)
 
     private val runtimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         resumeTick++
+        if (prefs.liveNotificationEnabled) {
+            TrafficMonitorService.start(this)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,6 +119,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             BitRadarRootApp(
                 resumeTick = resumeTick,
+                isAppForeground = isAppForeground,
                 prefs = prefs,
                 displayConfig = displayConfig,
                 db = db,
@@ -119,14 +128,34 @@ class MainActivity : ComponentActivity() {
                 radarEngine = radarEngine,
                 onRequestRuntimePerms = { requestAllRuntimePermissions() },
                 onToggleService = { enabled ->
-                    if (enabled) TrafficMonitorService.start(this) else TrafficMonitorService.stop(this)
+                    if (enabled) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !PermissionHelper.hasNotificationPermission(this)
+                        ) {
+                            requestAllRuntimePermissions()
+                        }
+                        TrafficMonitorService.start(this)
+                    } else {
+                        TrafficMonitorService.stop(this)
+                    }
                 }
             )
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isAppForeground = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        isAppForeground = false
+    }
+
     override fun onResume() {
         super.onResume()
+        isAppForeground = true
         resumeTick++
         if (prefs.liveNotificationEnabled) {
             TrafficMonitorService.refreshConfig(this)
@@ -147,9 +176,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun openAppDetailsSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
 @Composable
 private fun BitRadarRootApp(
     resumeTick: Int,
+    isAppForeground: Boolean,
     prefs: PrefsManager,
     displayConfig: DisplayConfigManager,
     db: TrafficDatabase,
@@ -162,18 +202,32 @@ private fun BitRadarRootApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val appVersionLabel = remember(context) {
+        runCatching {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            val vName = pInfo.versionName ?: "2.0"
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode.toLong()
+            }
+            "v$vName (Build $vCode)"
+        }.getOrDefault("v2.0 (Build 10)")
+    }
+
     var language by remember { mutableStateOf(prefs.language) }
     var isDark by remember { mutableStateOf(prefs.isDarkMode) }
     var themeStyle by remember { mutableStateOf(prefs.themeStyle) }
     var volumeUnit by remember { mutableStateOf(prefs.volumeUnit) }
     var speedUnit by remember { mutableStateOf(prefs.speedUnit) }
-    var vpnSmartFilter by remember { mutableStateOf(prefs.vpnSmartFilter) }
     var liveNotif by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var alarmConfig by remember { mutableStateOf(prefs.alarmConfig) }
 
     var statusBarMode by remember { mutableStateOf(displayConfig.statusBarMode) }
     var statusBarColor by remember { mutableStateOf(displayConfig.statusBarColor) }
     var floatingOverlayEnabled by remember { mutableStateOf(TrafficMonitorService.isFloatingOverlayEnabled(context)) }
+    var autoShiftNearCamera by remember { mutableStateOf(displayConfig.autoShiftNearCamera) }
     var floatingSpeedSize by remember { mutableStateOf(displayConfig.floatingSpeedSize) }
     var floatingRightX by remember { mutableIntStateOf(displayConfig.floatingRightX) }
     var floatingTopY by remember { mutableIntStateOf(displayConfig.floatingTopY) }
@@ -195,6 +249,13 @@ private fun BitRadarRootApp(
         )
     }
     var hasKeepAlive by remember { mutableStateOf(KeepAliveHelper.isUnusedAppPauseDisabled(context)) }
+    var hasRestrictedUnlocked by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                hasUsagePerm ||
+                displayConfig.restrictedSettingsVisited
+        )
+    }
 
     var showSetupWizard by remember {
         mutableStateOf(
@@ -213,17 +274,20 @@ private fun BitRadarRootApp(
             displayConfig.batterySettingsVisited
         )
         hasKeepAlive = KeepAliveHelper.isUnusedAppPauseDisabled(context)
+        hasRestrictedUnlocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasUsagePerm ||
+            displayConfig.restrictedSettingsVisited
         floatingRightX = displayConfig.floatingRightX
         floatingTopY = displayConfig.floatingTopY
     }
 
-    // نگهبان خودکار: اگر سرویس پس زمینه توسط سیستم متوقف شد، بلافاصله زنده می شود تا گراف و شمارنده قفل نشوند
-    LaunchedEffect(liveNotif, resumeTick) {
-        if (!liveNotif) return@LaunchedEffect
+    // نگهبان سرویس فقط وقتی برنامه در پیش زمینه باز است اجرا می شود (صرفه جویی کامل باتری در پس زمینه)
+    LaunchedEffect(liveNotif, isAppForeground, resumeTick) {
+        if (!liveNotif || !isAppForeground) return@LaunchedEffect
         while (isActive) {
-            delay(6000L)
+            delay(8000L)
             val ageMs = System.currentTimeMillis() - TrafficMonitorService.liveSnapshot.value.timestamp
-            if (ageMs > 5500L) {
+            if (ageMs > 7500L) {
                 TrafficMonitorService.start(context)
             }
         }
@@ -252,32 +316,37 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
+    // استعلام هسته و شمارنده فقط وقتی کاربر داخل تب هسته یا شمارنده است و برنامه در پیش زمینه قرار دارد
+    LaunchedEffect(isAppForeground, selectedTab, coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
+        if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
         var tick = 0
         while (isActive) {
             withContext(Dispatchers.IO) {
-                coreTraffic = coreEngine.queryCoreUsage(coreRange)
-                manualTraffic = coreEngine.queryManualUsage(manualPeriod)
-                if (tick % 3 == 0) {
-                    chartPoints = coreEngine.queryCoreChartPoints(coreRange)
+                if (selectedTab == 0) {
+                    coreTraffic = coreEngine.queryCoreUsage(coreRange)
+                    if (tick % 3 == 0) {
+                        chartPoints = coreEngine.queryCoreChartPoints(coreRange)
+                    }
+                } else if (selectedTab == 1) {
+                    manualTraffic = coreEngine.queryManualUsage(manualPeriod)
                 }
             }
             tick++
-            delay(2000L)
+            delay(3000L)
         }
     }
 
-    LaunchedEffect(selectedTab, appsRange, resumeTick, manualRefreshCounter) {
-        if (selectedTab == 2) {
-            if (appItems.isEmpty()) appsLoading = true
-            while (isActive && selectedTab == 2) {
-                val updated = withContext(Dispatchers.IO) {
-                    runCatching { coreEngine.queryPerAppUsage(appsRange) }.getOrDefault(emptyList())
-                }
-                appItems = updated
-                appsLoading = false
-                delay(2000L)
+    // رصد زنده برنامه ها فقط هنگام حضور در تب برنامه ها و پیش زمینه بودن اپ
+    LaunchedEffect(isAppForeground, selectedTab, appsRange, resumeTick, manualRefreshCounter) {
+        if (!isAppForeground || selectedTab != 2) return@LaunchedEffect
+        if (appItems.isEmpty()) appsLoading = true
+        while (isActive) {
+            val updated = withContext(Dispatchers.IO) {
+                runCatching { coreEngine.queryPerAppUsage(appsRange) }.getOrDefault(emptyList())
             }
+            appItems = updated
+            appsLoading = false
+            delay(2500L)
         }
     }
 
@@ -286,6 +355,12 @@ private fun BitRadarRootApp(
     val openBatteryAction = {
         displayConfig.batterySettingsVisited = true
         PermissionHelper.openBatteryOptimizationSettings(context)
+    }
+
+    val openRestrictedAction = {
+        displayConfig.restrictedSettingsVisited = true
+        hasRestrictedUnlocked = true
+        openAppDetailsSettings(context)
     }
 
     BitRadarTheme(
@@ -387,13 +462,13 @@ private fun BitRadarRootApp(
                             config = speedConfig,
                             onConfigChange = { speedConfig = it },
                             state = speedState,
-                            isVpnCurrentlyActive = coreEngine.isVpnActive(),
+                            isVpnCurrentlyActive = coreEngine.isVpnActive(forceRefresh = true),
                             onStartSpeedTest = {
                                 speedJob?.cancel()
                                 speedJob = scope.launch {
                                     speedEngine.runSpeedTest(
                                         config = speedConfig,
-                                        isVpnActive = coreEngine.isVpnActive(),
+                                        isVpnActive = coreEngine.isVpnActive(forceRefresh = true),
                                         isFa = language == AppLanguage.FA
                                     ) { updated -> speedState = updated }
                                 }
@@ -408,7 +483,7 @@ private fun BitRadarRootApp(
                                 speedJob = scope.launch {
                                     speedEngine.runCustomPing(
                                         hostInput = host,
-                                        isVpnActive = coreEngine.isVpnActive(),
+                                        isVpnActive = coreEngine.isVpnActive(forceRefresh = true),
                                         isFa = language == AppLanguage.FA
                                     ) { updated -> speedState = updated }
                                 }
@@ -427,6 +502,7 @@ private fun BitRadarRootApp(
                         5 -> SettingsScreen(
                             strings = strings,
                             lang = language,
+                            appVersionLabel = appVersionLabel,
                             onLanguageChange = {
                                 language = it
                                 prefs.language = it
@@ -471,10 +547,22 @@ private fun BitRadarRootApp(
                                 TrafficMonitorService.refreshConfig(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
+                            liveNotification = liveNotif,
+                            onLiveNotificationChange = {
+                                liveNotif = it
+                                prefs.liveNotificationEnabled = it
+                                onToggleService(it)
+                            },
                             floatingOverlayEnabled = floatingOverlayEnabled,
                             onFloatingOverlayChange = {
                                 floatingOverlayEnabled = it
                                 TrafficMonitorService.setFloatingOverlayEnabled(context, it)
+                                TrafficMonitorService.refreshConfig(context)
+                            },
+                            autoShiftNearCamera = autoShiftNearCamera,
+                            onAutoShiftNearCameraChange = {
+                                autoShiftNearCamera = it
+                                displayConfig.autoShiftNearCamera = it
                                 TrafficMonitorService.refreshConfig(context)
                             },
                             floatingSpeedSize = floatingSpeedSize,
@@ -523,28 +611,19 @@ private fun BitRadarRootApp(
                                 displayConfig.widgetShowManual = it
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
-                            vpnSmartFilter = vpnSmartFilter,
-                            onVpnSmartFilterChange = {
-                                vpnSmartFilter = it
-                                prefs.vpnSmartFilter = it
-                            },
-                            liveNotification = liveNotif,
-                            onLiveNotificationChange = {
-                                liveNotif = it
-                                prefs.liveNotificationEnabled = it
-                                onToggleService(it)
-                            },
                             alarmConfig = alarmConfig,
                             onAlarmConfigChange = {
                                 alarmConfig = it
                                 prefs.alarmConfig = it
                             },
+                            hasRestrictedUnlocked = hasRestrictedUnlocked,
                             hasUsagePerm = hasUsagePerm,
                             hasLocationPerm = hasLocationPerm,
                             hasPhonePerm = hasPhonePerm,
                             hasNotifPerm = hasNotifPerm,
                             hasBatteryExemption = hasBatteryExemption,
                             hasKeepAlive = hasKeepAlive,
+                            onOpenRestrictedSettings = openRestrictedAction,
                             onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
                             onRequestRuntimePerms = onRequestRuntimePerms,
                             onOpenNotif = { PermissionHelper.openNotificationSettings(context) },
@@ -574,9 +653,11 @@ private fun BitRadarRootApp(
             if (showSetupWizard) {
                 InitialSetupDialog(
                     lang = language,
+                    hasRestrictedUnlocked = hasRestrictedUnlocked,
                     hasUsagePerm = hasUsagePerm,
                     hasBatteryExemption = hasBatteryExemption,
                     hasKeepAlive = hasKeepAlive,
+                    onOpenRestrictedSettings = openRestrictedAction,
                     onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
                     onOpenBattery = openBatteryAction,
                     onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
