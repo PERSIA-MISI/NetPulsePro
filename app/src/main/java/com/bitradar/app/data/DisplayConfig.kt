@@ -2,6 +2,7 @@ package com.bitradar.app.data
 
 import android.content.Context
 import android.graphics.Color
+import java.util.Locale
 
 enum class StatusBarSpeedMode {
     TOTAL_FACTORY,
@@ -91,12 +92,16 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getInt("overlay_top_y", DEFAULT_OVERLAY_TOP_Y)
         set(value) = prefs.edit().putInt("overlay_top_y", value.coerceIn(0, 450)).apply()
 
+    var autoShiftNearCamera: Boolean
+        get() = prefs.getBoolean("auto_shift_near_camera", true)
+        set(value) = prefs.edit().putBoolean("auto_shift_near_camera", value).apply()
+
     fun resetFloatingToClockSide() {
         floatingRightX = DEFAULT_OVERLAY_RIGHT_X
         floatingTopY = DEFAULT_OVERLAY_TOP_Y
     }
 
-    // کالیبراسیون خودکار مجزا برای دانلود و آپلود روی وای فای هنگام روشن بودن VPN
+    // کالیبراسیون خودکار و نهفته برای دانلود و آپلود وای فای هنگام فعال بودن فیلترشکن
     var autoVpnWifiRxRatio: Float
         get() = prefs.getFloat("auto_vpn_wifi_rx_ratio", 2.0f).coerceIn(1.0f, 4.0f)
         set(value) = prefs.edit().putFloat("auto_vpn_wifi_rx_ratio", value.coerceIn(1.0f, 4.0f)).apply()
@@ -129,6 +134,10 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getBoolean("battery_settings_visited", false)
         set(value) = prefs.edit().putBoolean("battery_settings_visited", value).apply()
 
+    var restrictedSettingsVisited: Boolean
+        get() = prefs.getBoolean("restricted_settings_visited", false)
+        set(value) = prefs.edit().putBoolean("restricted_settings_visited", value).apply()
+
     fun saveWidgetExtendedStats(
         coreTotalBytes: Long,
         coreWifiBytes: Long,
@@ -155,8 +164,56 @@ class DisplayConfigManager(context: Context) {
     fun readWidgetManualMobile(): Long = prefs.getLong("w_manual_mobile", 0L)
 
     companion object {
-        const val DEFAULT_OVERLAY_RIGHT_X = 215
-        const val DEFAULT_OVERLAY_TOP_Y = 12
+        const val DEFAULT_OVERLAY_RIGHT_X = 225
+        const val DEFAULT_OVERLAY_TOP_Y = 8
+
+        /**
+         * فرمت استاندارد دوخطی برای آیکون کنار ساعت و نمایشگر شناور رنگی:
+         * - نمایش دقیق «ک بایت»، «م بایت»، «ک بیت»، «م بیت» زیر عدد
+         * - تبدیل خودکار و فوری به «م بایت» به محض عبور سرعت از 1024 کیلوبایت (و «م بیت» بالای 1000 کیلوبیت)
+         */
+        fun formatSpeedNumberAndUnit(
+            bps: Long,
+            unit: DisplayUnit,
+            lang: AppLanguage,
+            allowDecimalAboveTen: Boolean = false
+        ): Pair<String, String> {
+            val safe = bps.coerceAtLeast(0L).toDouble()
+            val isFa = lang == AppLanguage.FA
+            val isBitMode = unit == DisplayUnit.AUTO_BIT ||
+                unit == DisplayUnit.KILOBIT ||
+                unit == DisplayUnit.MEGABIT ||
+                unit == DisplayUnit.GIGABIT
+
+            val (v, faUnit, enUnit) = if (isBitMode) {
+                val bits = safe * 8.0
+                when {
+                    unit == DisplayUnit.GIGABIT || bits >= 1_000_000_000.0 ->
+                        Triple(bits / 1_000_000_000.0, "گ بیت", "Gb/s")
+                    unit == DisplayUnit.MEGABIT || bits >= 1_000_000.0 ->
+                        Triple(bits / 1_000_000.0, "م بیت", "Mb/s")
+                    else ->
+                        Triple(bits / 1000.0, "ک بیت", "Kb/s")
+                }
+            } else {
+                when {
+                    unit == DisplayUnit.GIGABYTE || safe >= 1024.0 * 1024.0 * 1024.0 ->
+                        Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ بایت", "GB/s")
+                    unit == DisplayUnit.MEGABYTE || safe >= 1024.0 * 1024.0 ->
+                        Triple(safe / (1024.0 * 1024.0), "م بایت", "MB/s")
+                    else ->
+                        Triple(safe / 1024.0, "ک بایت", "KB/s")
+                }
+            }
+
+            val numStr = when {
+                v >= 100.0 -> String.format(Locale.US, "%.0f", v)
+                v >= 10.0 -> if (allowDecimalAboveTen) String.format(Locale.US, "%.1f", v) else String.format(Locale.US, "%.0f", v)
+                v >= 0.05 -> String.format(Locale.US, "%.1f", v)
+                else -> "0"
+            }
+            return Pair(numStr, if (isFa) faUnit else enUnit)
+        }
 
         fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
