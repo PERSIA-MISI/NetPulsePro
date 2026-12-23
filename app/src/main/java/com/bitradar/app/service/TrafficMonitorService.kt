@@ -50,9 +50,9 @@ import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.PrefsManager
 import com.bitradar.app.data.StatusBarSpeedMode
 import com.bitradar.app.data.TimeRange
-import com.bitradar.app.data.TrafficBytes
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.UnitFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,10 +81,6 @@ class TrafficMonitorService : Service() {
     private var overlayView: TextView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
 
-    // بافر دقیق 60 ثانیه ای (1 دقیقه کامل) برای گراف ضربانی
-    private val rxPulseHistory = ArrayList<Long>(PULSE_WINDOW_SECONDS)
-    private val txPulseHistory = ArrayList<Long>(PULSE_WINDOW_SECONDS)
-
     @Volatile private var lastRxBps: Long = 0L
     @Volatile private var lastTxBps: Long = 0L
     @Volatile private var lastTodayWifi: Long = 0L
@@ -100,48 +96,46 @@ class TrafficMonitorService : Service() {
         notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         createChannels()
-        repeat(PULSE_WINDOW_SECONDS) {
-            rxPulseHistory.add(0L)
-            txPulseHistory.add(0L)
+        ensurePulseHistoryInitialized()
+    }
+
+    private fun ensureForegroundStarted(notif: Notification) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    LIVE_NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(LIVE_NOTIF_ID, notif)
+            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                removeFloatingOverlay()
-                stopForeground(true)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_REFRESH_CONFIG -> {
-                syncFloatingOverlay(lastRxBps, lastTxBps)
-                if (prefs.liveNotificationEnabled) {
-                    val notif = buildLiveNotification(
-                        rxBps = lastRxBps,
-                        txBps = lastTxBps,
-                        todayWifi = lastTodayWifi,
-                        todayMobile = lastTodayMobile,
-                        vpnActive = lastVpnActive
-                    )
-                    notifManager.notify(LIVE_NOTIF_ID, notif)
-                }
-                return START_STICKY
-            }
+        if (intent?.action == ACTION_STOP) {
+            removeFloatingOverlay()
+            stopForeground(true)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        val initialNotif = buildLiveNotification(lastRxBps, lastTxBps, lastTodayWifi, lastTodayMobile, lastVpnActive)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                LIVE_NOTIF_ID,
-                initialNotif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(LIVE_NOTIF_ID, initialNotif)
-        }
-
+        // در همه حالات (از جمله ACTION_REFRESH_CONFIG) هم پیش زمینه تثبیت می شود و هم حلقه مانیتورینگ زنده می ماند
+        val currentNotif = buildLiveNotification(
+            rxBps = lastRxBps,
+            txBps = lastTxBps,
+            todayWifi = lastTodayWifi,
+            todayMobile = lastTodayMobile,
+            vpnActive = lastVpnActive
+        )
+        ensureForegroundStarted(currentNotif)
         syncFloatingOverlay(lastRxBps, lastTxBps)
+
+        if (intent?.action == ACTION_REFRESH_CONFIG && prefs.liveNotificationEnabled) {
+            runCatching { notifManager.notify(LIVE_NOTIF_ID, currentNotif) }
+        }
+
         startMonitoringLoop()
         return START_STICKY
     }
@@ -149,180 +143,207 @@ class TrafficMonitorService : Service() {
     private fun startMonitoringLoop() {
         if (monitorJob?.isActive == true) return
         monitorJob = serviceScope.launch {
-            var prevSample: PhysicalCounterSample = engine.readPhysicalCounterSample()
-            var prevKernelSnap: KernelCumulativeSnapshot? = engine.readKernelCumulativeSnapshot()
-            var rawWifiSinceFlush = 0L
+            var prevSample: PhysicalCounterSample = runCatching {
+                engine.readPhysicalCounterSample()
+            }.getOrDefault(
+                PhysicalCounterSample(false, false, 0L, 0L, 0L, 0L, 0L, 0L)
+            )
+            var prevKernelSnap: KernelCumulativeSnapshot? = runCatching {
+                engine.readKernelCumulativeSnapshot()
+            }.getOrNull()
+
+            var rawWifiRxSinceFlush = 0L
+            var rawWifiTxSinceFlush = 0L
             var kernelPollSec = 0
 
             var secondsElapsedSinceNotif = 0
             var accRxNotif = 0L
             var accTxNotif = 0L
-            var cachedToday = engine.queryCoreUsage(TimeRange.TODAY)
+            var cachedToday = runCatching { engine.queryCoreUsage(TimeRange.TODAY) }.getOrDefault(CombinedTraffic())
 
             while (isActive) {
                 delay(1000L)
-                val now = System.currentTimeMillis()
-                val currSample = engine.readPhysicalCounterSample()
-                val vpnActive = engine.isVpnActive()
-                val activeNet = engine.getActivePhysicalNetwork()
+                try {
+                    val now = System.currentTimeMillis()
+                    val currSample = engine.readPhysicalCounterSample()
+                    val vpnActive = engine.isVpnActive()
+                    val activeNet = engine.getActivePhysicalNetwork()
 
-                if (!currSample.valid) continue
-                if (!prevSample.valid) {
-                    prevSample = currSample
-                    continue
-                }
+                    var secRx = 0L
+                    var secTx = 0L
 
-                val cleanDeltas = engine.computeCleanLiveDeltas(
-                    prev = prevSample,
-                    curr = currSample,
-                    vpnActive = vpnActive,
-                    smartFilter = prefs.vpnSmartFilter
-                )
+                    if (currSample.valid) {
+                        if (!prevSample.valid || prevSample.fromProcNetDev != currSample.fromProcNetDev) {
+                            prevSample = currSample
+                        } else {
+                            val cleanDeltas = engine.computeCleanLiveDeltas(
+                                prev = prevSample,
+                                curr = currSample,
+                                vpnActive = vpnActive,
+                                smartFilter = prefs.vpnSmartFilter
+                            )
 
-                if (vpnActive && prefs.vpnSmartFilter && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
-                    rawWifiSinceFlush += engine.computeRawWifiDelta(prevSample, currSample)
-                } else if (!vpnActive) {
-                    rawWifiSinceFlush = 0L
-                }
-                prevSample = currSample
+                            if (vpnActive && prefs.vpnSmartFilter && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
+                                val (rawRx, rawTx) = engine.computeRawWifiRxTxDelta(prevSample, currSample)
+                                rawWifiRxSinceFlush += rawRx
+                                rawWifiTxSinceFlush += rawTx
+                            } else if (!vpnActive) {
+                                rawWifiRxSinceFlush = 0L
+                                rawWifiTxSinceFlush = 0L
+                            }
+                            prevSample = currSample
 
-                // تفکیک ثبت دیتابیس: در صورت دسترسی به هسته فیزیکی، فقط تفاضل واقعی کارت شبکه فیزیکی ثبت می شود
-                if (prevKernelSnap != null) {
-                    LiveTrafficBridge.addUnflushedPreview(cleanDeltas, now)
-                } else {
-                    db.addTrafficDelta(
-                        wifiRxDelta = cleanDeltas.wifi.rxBytes,
-                        wifiTxDelta = cleanDeltas.wifi.txBytes,
-                        mobileRxDelta = cleanDeltas.mobile.rxBytes,
-                        mobileTxDelta = cleanDeltas.mobile.txBytes,
-                        nowMillis = now
-                    )
-                }
+                            secRx = cleanDeltas.totalRx
+                            secTx = cleanDeltas.totalTx
 
-                // بررسی و همگام سازی هر 4 ثانیه با شمارنده مستقیم کارت شبکه فیزیکی هسته (بدون دخالت تونل فیلترشکن)
-                kernelPollSec++
-                if (kernelPollSec >= 4) {
-                    kernelPollSec = 0
-                    val currKernel = engine.readKernelCumulativeSnapshot(now)
-                    if (currKernel != null) {
-                        val oldKernel = prevKernelSnap
-                        if (oldKernel != null && oldKernel.anchorStartMs == currKernel.anchorStartMs) {
-                            val kWRx = (currKernel.wifiRx - oldKernel.wifiRx).coerceAtLeast(0L)
-                            val kWTx = (currKernel.wifiTx - oldKernel.wifiTx).coerceAtLeast(0L)
-                            val kMRx = (currKernel.mobileRx - oldKernel.mobileRx).coerceAtLeast(0L)
-                            val kMTx = (currKernel.mobileTx - oldKernel.mobileTx).coerceAtLeast(0L)
-                            val kTotal = kWRx + kWTx + kMRx + kMTx
-
-                            if (kTotal > 0L) {
+                            if (prevKernelSnap != null) {
+                                LiveTrafficBridge.addUnflushedPreview(cleanDeltas)
+                            } else {
                                 db.addTrafficDelta(
-                                    wifiRxDelta = kWRx,
-                                    wifiTxDelta = kWTx,
-                                    mobileRxDelta = kMRx,
-                                    mobileTxDelta = kMTx,
+                                    wifiRxDelta = cleanDeltas.wifi.rxBytes,
+                                    wifiTxDelta = cleanDeltas.wifi.txBytes,
+                                    mobileRxDelta = cleanDeltas.mobile.rxBytes,
+                                    mobileTxDelta = cleanDeltas.mobile.txBytes,
                                     nowMillis = now
                                 )
-                                LiveTrafficBridge.onKernelFlushed(
-                                    CombinedTraffic(
-                                        wifi = TrafficBytes(kWRx, kWTx),
-                                        mobile = TrafficBytes(kMRx, kMTx)
-                                    )
-                                )
-                                // کالیبراسیون کاملاً خودکار نسبت سرعت وای فای هنگام روشن بودن فیلترشکن
-                                if (vpnActive && prefs.vpnSmartFilter && (kWRx + kWTx) >= 64L * 1024L && rawWifiSinceFlush > 0L) {
-                                    engine.updateAutoVpnRatio(rawWifiSinceFlush, kWRx + kWTx)
-                                    rawWifiSinceFlush = 0L
-                                }
                             }
                         }
-                        prevKernelSnap = currKernel
-                    } else {
-                        prevKernelSnap = null
                     }
 
-                    cachedToday = engine.queryCoreUsage(TimeRange.TODAY)
-                    val coreForWidget = engine.queryCoreForWidgetScope(displayConfig.widgetCoreScope)
-                    val manualForWidget = engine.queryManualUsage(ManualPeriod.SINCE_RESET)
-                    displayConfig.saveWidgetExtendedStats(
-                        coreTotalBytes = coreForWidget.grandTotal,
-                        coreWifiBytes = coreForWidget.wifi.totalBytes,
-                        coreMobileBytes = coreForWidget.mobile.totalBytes,
-                        manualTotalBytes = manualForWidget.grandTotal,
-                        manualWifiBytes = manualForWidget.wifi.totalBytes,
-                        manualMobileBytes = manualForWidget.mobile.totalBytes
+                    // همگام سازی هر 4 ثانیه با شمارنده فیزیکی هسته (بدون دخالت تونل VPN)
+                    kernelPollSec++
+                    if (kernelPollSec >= 4) {
+                        kernelPollSec = 0
+                        val currKernel = engine.readKernelCumulativeSnapshot(now)
+                        if (currKernel != null) {
+                            val oldKernel = prevKernelSnap
+                            if (oldKernel != null && oldKernel.anchorStartMs == currKernel.anchorStartMs) {
+                                val kWRx = (currKernel.wifiRx - oldKernel.wifiRx).coerceAtLeast(0L)
+                                val kWTx = (currKernel.wifiTx - oldKernel.wifiTx).coerceAtLeast(0L)
+                                val kMRx = (currKernel.mobileRx - oldKernel.mobileRx).coerceAtLeast(0L)
+                                val kMTx = (currKernel.mobileTx - oldKernel.mobileTx).coerceAtLeast(0L)
+
+                                val wifiFlushed = (kWRx + kWTx) > 0L
+                                val mobileFlushed = (kMRx + kMTx) > 0L
+
+                                if (wifiFlushed || mobileFlushed) {
+                                    db.addTrafficDelta(
+                                        wifiRxDelta = kWRx,
+                                        wifiTxDelta = kWTx,
+                                        mobileRxDelta = kMRx,
+                                        mobileTxDelta = kMTx,
+                                        nowMillis = now
+                                    )
+                                    // صفرسازی تمیز پیش نمایش موقت همان شبکه برای جلوگیری از انباشت آپلود شبح
+                                    LiveTrafficBridge.onKernelFlushed(
+                                        wifiFlushed = wifiFlushed,
+                                        mobileFlushed = mobileFlushed
+                                    )
+
+                                    // کالیبراسیون مستقل و جداگانه برای دانلود و آپلود وای فای هنگام VPN
+                                    if (vpnActive && prefs.vpnSmartFilter && wifiFlushed) {
+                                        if (kWRx >= 64L * 1024L && rawWifiRxSinceFlush > 0L) {
+                                            engine.updateAutoVpnRxRatio(rawWifiRxSinceFlush, kWRx)
+                                            rawWifiRxSinceFlush = 0L
+                                        }
+                                        if (kWTx >= 32L * 1024L && rawWifiTxSinceFlush > 0L) {
+                                            engine.updateAutoVpnTxRatio(rawWifiTxSinceFlush, kWTx)
+                                            rawWifiTxSinceFlush = 0L
+                                        }
+                                    }
+                                }
+                            }
+                            prevKernelSnap = currKernel
+                        } else {
+                            prevKernelSnap = null
+                        }
+
+                        cachedToday = engine.queryCoreUsage(TimeRange.TODAY)
+                        val coreForWidget = engine.queryCoreForWidgetScope(displayConfig.widgetCoreScope)
+                        val manualForWidget = engine.queryManualUsage(ManualPeriod.SINCE_RESET)
+                        displayConfig.saveWidgetExtendedStats(
+                            coreTotalBytes = coreForWidget.grandTotal,
+                            coreWifiBytes = coreForWidget.wifi.totalBytes,
+                            coreMobileBytes = coreForWidget.mobile.totalBytes,
+                            manualTotalBytes = manualForWidget.grandTotal,
+                            manualWifiBytes = manualForWidget.wifi.totalBytes,
+                            manualMobileBytes = manualForWidget.mobile.totalBytes
+                        )
+                        checkUsageAlarm(cachedToday)
+                    }
+
+                    // ثبت پیوسته هر 1 ثانیه در بافر 60 ثانیه ای گراف ضربانی
+                    val rxHistCopy: List<Long>
+                    val txHistCopy: List<Long>
+                    synchronized(pulseLock) {
+                        ensurePulseHistoryInitialized()
+                        sharedRxPulseHistory.add(secRx)
+                        if (sharedRxPulseHistory.size > PULSE_WINDOW_SECONDS) sharedRxPulseHistory.removeAt(0)
+                        sharedTxPulseHistory.add(secTx)
+                        if (sharedTxPulseHistory.size > PULSE_WINDOW_SECONDS) sharedTxPulseHistory.removeAt(0)
+                        rxHistCopy = sharedRxPulseHistory.toList()
+                        txHistCopy = sharedTxPulseHistory.toList()
+                    }
+
+                    _liveSnapshot.value = LiveSpeedSnapshot(
+                        rxBytesPerSec = secRx,
+                        txBytesPerSec = secTx,
+                        activeNetwork = activeNet,
+                        isVpnActive = vpnActive,
+                        todayTraffic = cachedToday,
+                        rxHistory = rxHistCopy,
+                        txHistory = txHistCopy,
+                        intervalSeconds = 1,
+                        timestamp = now
                     )
-                    checkUsageAlarm(cachedToday)
-                }
 
-                // ثبت هر 1 ثانیه در بافر 60 ثانیه ای گراف ضربانی
-                val secRx = cleanDeltas.totalRx
-                val secTx = cleanDeltas.totalTx
-                val rxHistCopy: List<Long>
-                val txHistCopy: List<Long>
-                synchronized(rxPulseHistory) {
-                    rxPulseHistory.add(secRx)
-                    if (rxPulseHistory.size > PULSE_WINDOW_SECONDS) rxPulseHistory.removeAt(0)
-                    txPulseHistory.add(secTx)
-                    if (txPulseHistory.size > PULSE_WINDOW_SECONDS) txPulseHistory.removeAt(0)
-                    rxHistCopy = rxPulseHistory.toList()
-                    txHistCopy = txPulseHistory.toList()
-                }
+                    accRxNotif += secRx
+                    accTxNotif += secTx
+                    secondsElapsedSinceNotif++
+                    val targetIntervalSec = displayConfig.refreshInterval.seconds.coerceAtLeast(1)
+                    if (secondsElapsedSinceNotif >= targetIntervalSec) {
+                        val avgRxPerSec = accRxNotif / secondsElapsedSinceNotif
+                        val avgTxPerSec = accTxNotif / secondsElapsedSinceNotif
+                        accRxNotif = 0L
+                        accTxNotif = 0L
+                        secondsElapsedSinceNotif = 0
 
-                // ارسال زنده 1 ثانیه ای به رابط کاربری برای گراف ضربانی دقیق 1 دقیقه ای
-                _liveSnapshot.value = LiveSpeedSnapshot(
-                    rxBytesPerSec = secRx,
-                    txBytesPerSec = secTx,
-                    activeNetwork = activeNet,
-                    isVpnActive = vpnActive,
-                    todayTraffic = cachedToday,
-                    rxHistory = rxHistCopy,
-                    txHistory = txHistCopy,
-                    intervalSeconds = 1,
-                    timestamp = now
-                )
+                        lastRxBps = avgRxPerSec
+                        lastTxBps = avgTxPerSec
+                        lastTodayWifi = cachedToday.wifi.totalBytes
+                        lastTodayMobile = cachedToday.mobile.totalBytes
+                        lastVpnActive = vpnActive
 
-                // بروزرسانی نوار بالا، نوار شناور و ویجت طبق بازه تنظیم شده کاربر
-                accRxNotif += secRx
-                accTxNotif += secTx
-                secondsElapsedSinceNotif++
-                val targetIntervalSec = displayConfig.refreshInterval.seconds.coerceAtLeast(1)
-                if (secondsElapsedSinceNotif >= targetIntervalSec) {
-                    val avgRxPerSec = accRxNotif / secondsElapsedSinceNotif
-                    val avgTxPerSec = accTxNotif / secondsElapsedSinceNotif
-                    accRxNotif = 0L
-                    accTxNotif = 0L
-                    secondsElapsedSinceNotif = 0
-
-                    lastRxBps = avgRxPerSec
-                    lastTxBps = avgTxPerSec
-                    lastTodayWifi = cachedToday.wifi.totalBytes
-                    lastTodayMobile = cachedToday.mobile.totalBytes
-                    lastVpnActive = vpnActive
-
-                    prefs.saveWidgetSnapshot(
-                        rxSpd = avgRxPerSec,
-                        txSpd = avgTxPerSec,
-                        todayWifiTotal = cachedToday.wifi.totalBytes,
-                        todayMobileTotal = cachedToday.mobile.totalBytes,
-                        activeNet = activeNet,
-                        vpnActive = vpnActive
-                    )
-
-                    syncFloatingOverlay(avgRxPerSec, avgTxPerSec)
-
-                    if (prefs.liveNotificationEnabled) {
-                        val notif = buildLiveNotification(
-                            rxBps = avgRxPerSec,
-                            txBps = avgTxPerSec,
-                            todayWifi = cachedToday.wifi.totalBytes,
-                            todayMobile = cachedToday.mobile.totalBytes,
+                        prefs.saveWidgetSnapshot(
+                            rxSpd = avgRxPerSec,
+                            txSpd = avgTxPerSec,
+                            todayWifiTotal = cachedToday.wifi.totalBytes,
+                            todayMobileTotal = cachedToday.mobile.totalBytes,
+                            activeNet = activeNet,
                             vpnActive = vpnActive
                         )
-                        notifManager.notify(LIVE_NOTIF_ID, notif)
-                    }
 
-                    sendBroadcast(
-                        Intent(ACTION_UPDATE_WIDGET).setPackage(packageName)
-                    )
+                        syncFloatingOverlay(avgRxPerSec, avgTxPerSec)
+
+                        if (prefs.liveNotificationEnabled) {
+                            val notif = buildLiveNotification(
+                                rxBps = avgRxPerSec,
+                                txBps = avgTxPerSec,
+                                todayWifi = cachedToday.wifi.totalBytes,
+                                todayMobile = cachedToday.mobile.totalBytes,
+                                vpnActive = vpnActive
+                            )
+                            runCatching { notifManager.notify(LIVE_NOTIF_ID, notif) }
+                        }
+
+                        runCatching {
+                            sendBroadcast(Intent(ACTION_UPDATE_WIDGET).setPackage(packageName))
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // جلوگیری از توقف حلقه در صورت خطای لحظه ای سیستم عامل
                 }
             }
         }
@@ -505,7 +526,7 @@ class TrafficMonitorService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
-        notifManager.notify(ALARM_NOTIF_ID, notif)
+        runCatching { notifManager.notify(ALARM_NOTIF_ID, notif) }
     }
 
     private fun buildLiveNotification(
@@ -775,6 +796,17 @@ class TrafficMonitorService : Service() {
         const val ACTION_STOP = "com.bitradar.app.ACTION_STOP_SERVICE"
         const val ACTION_UPDATE_WIDGET = "com.bitradar.app.ACTION_UPDATE_WIDGET"
         const val ACTION_REFRESH_CONFIG = "com.bitradar.app.ACTION_REFRESH_CONFIG"
+
+        private val pulseLock = Any()
+        private val sharedRxPulseHistory = ArrayList<Long>(PULSE_WINDOW_SECONDS)
+        private val sharedTxPulseHistory = ArrayList<Long>(PULSE_WINDOW_SECONDS)
+
+        private fun ensurePulseHistoryInitialized() {
+            synchronized(pulseLock) {
+                while (sharedRxPulseHistory.size < PULSE_WINDOW_SECONDS) sharedRxPulseHistory.add(0L)
+                while (sharedTxPulseHistory.size < PULSE_WINDOW_SECONDS) sharedTxPulseHistory.add(0L)
+            }
+        }
 
         private val _liveSnapshot = MutableStateFlow(LiveSpeedSnapshot())
         val liveSnapshot: StateFlow<LiveSpeedSnapshot> = _liveSnapshot
