@@ -96,10 +96,14 @@ class DisplayConfigManager(context: Context) {
         floatingTopY = DEFAULT_OVERLAY_TOP_Y
     }
 
-    // نسبت کالیبراسیون کاملاً خودکار و مخفی بین سرعت لحظه ای و شمارنده فیزیکی هسته اندروید
-    var autoVpnWifiRatio: Float
-        get() = prefs.getFloat("auto_vpn_wifi_ratio", 2.0f).coerceIn(1.0f, 3.0f)
-        set(value) = prefs.edit().putFloat("auto_vpn_wifi_ratio", value.coerceIn(1.0f, 3.0f)).apply()
+    // کالیبراسیون خودکار مجزا برای دانلود و آپلود روی وای فای هنگام روشن بودن VPN
+    var autoVpnWifiRxRatio: Float
+        get() = prefs.getFloat("auto_vpn_wifi_rx_ratio", 2.0f).coerceIn(1.0f, 4.0f)
+        set(value) = prefs.edit().putFloat("auto_vpn_wifi_rx_ratio", value.coerceIn(1.0f, 4.0f)).apply()
+
+    var autoVpnWifiTxRatio: Float
+        get() = prefs.getFloat("auto_vpn_wifi_tx_ratio", 2.0f).coerceIn(1.0f, 4.0f)
+        set(value) = prefs.edit().putFloat("auto_vpn_wifi_tx_ratio", value.coerceIn(1.0f, 4.0f)).apply()
 
     var refreshInterval: RefreshInterval
         get() = runCatching {
