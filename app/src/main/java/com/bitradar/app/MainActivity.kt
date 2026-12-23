@@ -240,26 +240,34 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    // خوانش یکپارچه آمار هسته و شمارنده دستی از پل مشترک (بدون افت تدریجی عدد)
-    LaunchedEffect(coreRange, manualPeriod, refreshInterval, resumeTick, manualRefreshCounter) {
+    // بروزرسانی منظم و صعودی آمار هسته و شمارنده دستی (بدون هیچ افت عددی در زمان بیکاری)
+    LaunchedEffect(coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
+        var tick = 0
         while (isActive) {
             withContext(Dispatchers.IO) {
                 coreTraffic = coreEngine.queryCoreUsage(coreRange)
-                chartPoints = coreEngine.queryCoreChartPoints(coreRange)
                 manualTraffic = coreEngine.queryManualUsage(manualPeriod)
+                if (tick % 3 == 0) {
+                    chartPoints = coreEngine.queryCoreChartPoints(coreRange)
+                }
             }
-            val sleepMs = (refreshInterval.seconds.coerceAtLeast(2)) * 1000L
-            delay(sleepMs)
+            tick++
+            delay(2000L)
         }
     }
 
+    // رصد و بروزرسانی زنده مصرف برنامه ها هر 2 ثانیه هنگام حضور در تب برنامه ها
     LaunchedEffect(selectedTab, appsRange, resumeTick, manualRefreshCounter) {
         if (selectedTab == 2) {
-            appsLoading = true
-            appItems = withContext(Dispatchers.IO) {
-                runCatching { coreEngine.queryPerAppUsage(appsRange) }.getOrDefault(emptyList())
+            if (appItems.isEmpty()) appsLoading = true
+            while (isActive && selectedTab == 2) {
+                val updated = withContext(Dispatchers.IO) {
+                    runCatching { coreEngine.queryPerAppUsage(appsRange) }.getOrDefault(emptyList())
+                }
+                appItems = updated
+                appsLoading = false
+                delay(2000L)
             }
-            appsLoading = false
         }
     }
 
@@ -345,6 +353,7 @@ private fun BitRadarRootApp(
                             strings = strings,
                             lang = language,
                             volumeUnit = volumeUnit,
+                            speedUnit = speedUnit,
                             apps = appItems,
                             isLoading = appsLoading,
                             selectedRange = appsRange,
