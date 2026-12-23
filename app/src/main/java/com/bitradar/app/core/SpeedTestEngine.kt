@@ -24,6 +24,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HttpsURLConnection
@@ -132,7 +133,7 @@ class SpeedTestEngine {
             downloadUrl = "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
-        // سرورهای خارجی (اولویت با نودهای نزدیک منطقه ای و اروپایی)
+        // سرورهای خارجی
         TestServer(
             id = "cf_global",
             nameFa = "خارج - کلودفلر جهانی",
@@ -377,25 +378,23 @@ class SpeedTestEngine {
         var currentState = SpeedTestState(
             isRunning = true,
             stageLabel = if (isFa) "شناسایی ISP و یافتن نزدیک‌ترین سرور..." else "Detecting ISP & nearest server...",
-            progress = 0.04f,
+            progress = 0.03f,
             isVpnActive = isVpnActive
         )
         onUpdate(currentState)
 
         try {
-            // گام ۱: ابتدا استعلام سریع موقعیت جغرافیایی ISP و نود کلودفلر برای انتخاب هوشمند دقیق
             val clientGeo = fetchClientGeoInfo()
             if (cancelled.get()) {
                 onUpdate(currentState.copy(isRunning = false, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
                 return@withContext
             }
 
-            // گام ۲: انتخاب دقیق نزدیک ترین سرور بر پایه پینگ واقعی میانه + فاصله جغرافیایی
             val server: TestServer = when (config.serverId) {
                 AUTO_IRAN_ID -> {
                     currentState = currentState.copy(
                         stageLabel = if (isFa) "سنجش دقیق نزدیک‌ترین سرور ایران..." else "Probing nearest Iran server...",
-                        progress = 0.08f
+                        progress = 0.07f
                     )
                     onUpdate(currentState)
                     findNearestServer(servers.filter { it.isIran }, clientGeo, isVpnActive)
@@ -403,7 +402,7 @@ class SpeedTestEngine {
                 AUTO_GLOBAL_ID -> {
                     currentState = currentState.copy(
                         stageLabel = if (isFa) "سنجش دقیق نزدیک‌ترین سرور خارجی..." else "Probing nearest Global server...",
-                        progress = 0.08f
+                        progress = 0.07f
                     )
                     onUpdate(currentState)
                     findNearestServer(servers.filter { !it.isIran }, clientGeo, isVpnActive)
@@ -416,7 +415,6 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            // مشخصات دقیق شهر، کشور و مختصات سرور انتخاب شده
             var srvName = if (isFa) server.nameFa else server.nameEn
             var srvCountry = if (isFa) server.countryFa else server.countryEn
             var srvCity = if (isFa) server.cityFa else server.cityEn
@@ -451,6 +449,7 @@ class SpeedTestEngine {
                 }
             }
 
+            // مرحله ۱: نمایش پینگ، جیتر و پکت لاست در ابتدای تست
             currentState = currentState.copy(
                 activeServerName = srvName,
                 serverCountry = srvCountry,
@@ -458,8 +457,8 @@ class SpeedTestEngine {
                 userIsp = clientGeo?.isp ?: "",
                 userLocation = userLocStr,
                 distanceKm = distanceKm,
-                stageLabel = if (isFa) "پینگ و جیتر استاندارد: $srvName..." else "Measuring Ping & Jitter: $srvName...",
-                progress = 0.14f
+                stageLabel = if (isFa) "اندازه‌گیری پینگ و جیتر: $srvName..." else "Measuring Ping & Jitter: $srvName...",
+                progress = 0.12f
             )
             onUpdate(currentState)
 
@@ -472,7 +471,7 @@ class SpeedTestEngine {
                     pingMs = p,
                     jitterMs = j,
                     packetLossPercent = l,
-                    progress = 0.14f + (idx / 8f) * 0.10f
+                    progress = 0.12f + (idx / 8f) * 0.10f
                 )
                 onUpdate(currentState)
             }
@@ -485,13 +484,32 @@ class SpeedTestEngine {
             currentState = currentState.copy(
                 pingMs = pingMs,
                 jitterMs = jitterMs,
-                packetLossPercent = lossPct
+                packetLossPercent = lossPct,
+                progress = 0.22f
             )
+            onUpdate(currentState)
+
+            // مکث دقیق 3 ثانیه ای پس از نمایش پینگ و جیتر برای خواندن راحت نتایج پیش از شروع تست سرعت
+            for (sec in 3 downTo 1) {
+                if (cancelled.get()) {
+                    onUpdate(currentState.copy(isRunning = false, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
+                    return@withContext
+                }
+                currentState = currentState.copy(
+                    stageLabel = if (isFa) {
+                        "پینگ و جیتر ثبت شد • شروع تست سرعت تا $sec ثانیه دیگر..."
+                    } else {
+                        "Ping & Jitter ready • Starting speed test in ${sec}s..."
+                    }
+                )
+                onUpdate(currentState)
+                delay(1000L)
+            }
 
             val totalBytesTarget = config.sizeMb.coerceIn(10, 200).toLong() * 1024L * 1024L
             val connCount = config.connections.coerceIn(1, 8)
 
-            // مرحله تست دانلود
+            // مرحله ۲: تست دانلود با سنجش لحظه ای روان (پنجره متحرک 1.2 ثانیه) و حذف گرم شدن اولیه
             if (config.mode == SpeedTestMode.DOWNLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
                     stageLabel = if (isFa) "تست دانلود از $srvName (${config.sizeMb} مگابایت)..." else "Downloading from $srvName (${config.sizeMb} MB)..."
@@ -515,7 +533,8 @@ class SpeedTestEngine {
                     )
                     onUpdate(currentState)
                 }
-                currentState = currentState.copy(downloadBytesPerSec = dlSpeed)
+                currentState = currentState.copy(downloadBytesPerSec = dlSpeed, currentBytesPerSec = dlSpeed)
+                onUpdate(currentState)
             }
 
             if (cancelled.get()) {
@@ -523,10 +542,11 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            // مرحله تست آپلود
+            // مرحله ۳: تست آپلود با بسته های تطبیقی 256 کیلوبایتی برای پایداری در خطوط ضعیف و قوی
             if (config.mode == SpeedTestMode.UPLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
-                    stageLabel = if (isFa) "تست آپلود (${config.sizeMb} مگابایت)..." else "Testing Upload (${config.sizeMb} MB)..."
+                    stageLabel = if (isFa) "تست آپلود (${config.sizeMb} مگابایت)..." else "Testing Upload (${config.sizeMb} MB)...",
+                    currentBytesPerSec = 0L
                 )
                 onUpdate(currentState)
 
@@ -547,7 +567,8 @@ class SpeedTestEngine {
                     )
                     onUpdate(currentState)
                 }
-                currentState = currentState.copy(uploadBytesPerSec = ulSpeed)
+                currentState = currentState.copy(uploadBytesPerSec = ulSpeed, currentBytesPerSec = ulSpeed)
+                onUpdate(currentState)
             }
 
             onUpdate(
@@ -570,12 +591,6 @@ class SpeedTestEngine {
         }
     }
 
-    /**
-     * انتخاب هوشمند و دقیق نزدیک ترین سرور:
-     * ۱- ابتدا با مختصات ISP سرورها را بر اساس نزدیکی جغرافیایی مرتب می کند و 4 نامزد نزدیک تر را انتخاب می نماید.
-     * ۲- تست پینگ واقعی دو به دو (برای جلوگیری از تداخل و شلوغی صف شبکه) همراه با حذف درخواست دست گرمی اول.
-     * ۳- امتیازدهی ترکیبی: میانه پینگ واقعی + جریمه فاصله بسیار زیاد تا هرگز به اشتباه به قاره دیگر (مثل آمریکا) نپرد.
-     */
     private suspend fun findNearestServer(
         candidates: List<TestServer>,
         clientGeo: ClientGeoInfo?,
@@ -592,7 +607,6 @@ class SpeedTestEngine {
             return Pair(srv.lat, srv.lon)
         }
 
-        // مرتب سازی اولیه بر اساس فاصله جغرافیایی واقعی از موقعیت فعلی اینترنت کاربر (مستقیم یا خروجی VPN)
         val ordered = if (clientGeo?.lat != null && clientGeo.lon != null) {
             candidates.sortedBy { srv ->
                 val (lat, lon) = resolvedCoords(srv)
@@ -602,7 +616,6 @@ class SpeedTestEngine {
             candidates
         }
 
-        // برای سرورهای خارجی، 4 سرور نزدیک تر جغرافیایی را تست می کنیم تا سرورهای قاره های دور مزاحمت ایجاد نکنند
         val shortlist = if (ordered.size > 4 && !ordered.first().isIran) {
             ordered.take(4)
         } else {
@@ -610,7 +623,6 @@ class SpeedTestEngine {
         }
 
         val scored = mutableListOf<Pair<TestServer, Double>>()
-        // اجرای تست در دسته های دوتایی برای جلوگیری از خطای همزمانی روی خط
         for (batch in shortlist.chunked(2)) {
             if (cancelled.get()) break
             val batchResults = batch.map { srv ->
@@ -621,7 +633,6 @@ class SpeedTestEngine {
                             val (lat, lon) = resolvedCoords(srv)
                             haversineKm(clientGeo.lat, clientGeo.lon, lat, lon)
                         } else 0
-                        // امتیاز نهایی = میانه پینگ واقعی + ضریب ملایم فاصله برای ترجیح سرور نزدیک تر
                         val score = rtt + (distKm * 0.012)
                         Pair(srv, score)
                     } else null
@@ -699,8 +710,9 @@ class SpeedTestEngine {
             conn = (URL(urlStr).openConnection() as HttpsURLConnection).apply {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
+                instanceFollowRedirects = true
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BitRadar/1.3")
+                setRequestProperty("User-Agent", "BitRadar/2.0")
             }
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -721,11 +733,6 @@ class SpeedTestEngine {
         return (earthRadiusKm * c).roundToInt().coerceAtLeast(1)
     }
 
-    /**
-     * اندازه گیری استاندارد پینگ و جیتر (RFC 3393 IPDV + حذف نمونه دست گرمی اول و جهش های پرت):
-     * - عبور کامل از داخل تونل فیلترشکن در صورت روشن بودن VPN
-     * - حذف کامل بایت های اضافه TLS 1.3 NewSessionTicket با یک درخواست دست گرمی پیش از شروع شمارش
-     */
     private suspend fun measureRealPingAndJitter(
         host: String,
         probes: Int,
@@ -735,7 +742,6 @@ class SpeedTestEngine {
         val samples = mutableListOf<Double>()
         var failures = 0
 
-        // روش ۱: نشست رمزنگاری شده TLS پورت 443 با 1 نمونه دست گرمی
         var sslSocket = openAndWarmTlsSocket(host, 443, 2500)
         if (sslSocket != null) {
             try {
@@ -744,7 +750,7 @@ class SpeedTestEngine {
                     var res = sendHeadOnConnectedSocket(sslSocket!!, host)
                     if (res == null) {
                         runCatching { sslSocket?.close() }
-                        sslSocket = openAndWarmTlsSocket(host, 443, 2500)
+                        sslSocket = openWarmTlsSocket(host, 443, 2500)
                         if (sslSocket != null) {
                             res = sendHeadOnConnectedSocket(sslSocket!!, host)
                         }
@@ -753,7 +759,7 @@ class SpeedTestEngine {
                         samples.add(res.rttMs)
                         if (res.serverClosed) {
                             runCatching { sslSocket?.close() }
-                            sslSocket = openAndWarmTlsSocket(host, 443, 2500)
+                            sslSocket = openWarmTlsSocket(host, 443, 2500)
                         }
                     } else {
                         failures++
@@ -779,7 +785,6 @@ class SpeedTestEngine {
             failures = 0
         }
 
-        // روش ۲: DNS واقعی بدون کش (پورت 53) با 1 درخواست دست گرمی
         val warmDns = probeDnsTcpOrUdp(host, 2200)
         if (warmDns != null) {
             for (i in 1..probes) {
@@ -801,7 +806,6 @@ class SpeedTestEngine {
             )
         }
 
-        // روش ۳: HTTP پورت 80 با 1 نمونه دست گرمی
         var plainSocket = openAndWarmPlainSocket(host, 80, 2200)
         if (plainSocket != null) {
             try {
@@ -810,7 +814,7 @@ class SpeedTestEngine {
                     var res = sendHeadOnConnectedSocket(plainSocket!!, host)
                     if (res == null) {
                         runCatching { plainSocket?.close() }
-                        plainSocket = openAndWarmPlainSocket(host, 80, 2200)
+                        plainSocket = openPlainSocket(host, 80, 2200)
                         if (plainSocket != null) {
                             res = sendHeadOnConnectedSocket(plainSocket!!, host)
                         }
@@ -819,7 +823,7 @@ class SpeedTestEngine {
                         samples.add(res.rttMs)
                         if (res.serverClosed) {
                             runCatching { plainSocket?.close() }
-                            plainSocket = openAndWarmPlainSocket(host, 80, 2200)
+                            plainSocket = openPlainSocket(host, 80, 2200)
                         }
                     } else {
                         failures++
@@ -845,7 +849,6 @@ class SpeedTestEngine {
             failures = 0
         }
 
-        // پشتیبان فقط برای اتصال مستقیم بدون فیلترشکن
         if (!isVpnActive) {
             for (i in 1..probes) {
                 if (cancelled.get()) break
@@ -872,10 +875,8 @@ class SpeedTestEngine {
     private fun computeStandardPing(samples: List<Double>): Double {
         if (samples.isEmpty()) return 0.0
         if (samples.size < 4) return medianOf(samples)
-        // حذف تک جهش پرت بالا (trimmed mean مطابق استاندارد ابزارهای سنجش شبکه)
         val sorted = samples.sorted()
-        val trimmed = sorted.dropLast(1)
-        return trimmed.average()
+        return sorted.dropLast(1).average()
     }
 
     private fun computeStandardJitterRfc3393(samples: List<Double>): Double {
@@ -884,7 +885,6 @@ class SpeedTestEngine {
         for (i in 1 until samples.size) {
             diffs.add(abs(samples[i] - samples[i - 1]))
         }
-        // اگر تعداد نمونه کافی باشد، تک جهش ناگهانی ناشی از بیدار شدن رادیوی گوشی حذف می شود
         return if (diffs.size >= 5) {
             diffs.sorted().dropLast(1).average()
         } else {
@@ -933,11 +933,9 @@ class SpeedTestEngine {
 
     private fun openAndWarmTlsSocket(host: String, port: Int, timeoutMs: Int): SSLSocket? {
         val sock = openWarmTlsSocket(host, port, timeoutMs) ?: return null
-        // یک درخواست دست گرمی برای تخلیه کامل TLS 1.3 NewSessionTicket پیش از زمان سنجی دقیق
         val warm = sendHeadOnConnectedSocket(sock, host)
         if (warm == null || warm.serverClosed) {
             runCatching { sock.close() }
-            // اگر سرور Connection: close داد، سوکت تازه برمی گردانیم تا حداقل 1 تست دقیق بگیرد
             return if (warm != null) openWarmTlsSocket(host, port, timeoutMs) else null
         }
         return sock
@@ -1101,6 +1099,9 @@ class SpeedTestEngine {
     ): Long = coroutineScope {
         val totalRead = AtomicLong(0L)
         val startTimeNs = System.nanoTime()
+        val warmupBytes = AtomicLong(-1L)
+        val warmupTimeNs = AtomicLong(-1L)
+
         val perConnTarget = (targetBytes / connections).coerceAtLeast(1024L * 1024L)
         val primaryUrl = if (server.id == "cf_global") {
             "https://speed.cloudflare.com/__down?bytes=$perConnTarget"
@@ -1114,14 +1115,26 @@ class SpeedTestEngine {
         }
 
         val monitor = async(Dispatchers.IO) {
+            val window = ArrayDeque<Pair<Long, Long>>()
+            window.addLast(Pair(startTimeNs, 0L))
             while (isActive && !cancelled.get()) {
+                delay(200L)
+                val nowNs = System.nanoTime()
                 val read = totalRead.get()
-                val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                val bps = (read / elapsedSec).toLong()
+                if (warmupBytes.get() < 0L && (nowNs - startTimeNs) >= 400_000_000L && read > 0L) {
+                    warmupBytes.set(read)
+                    warmupTimeNs.set(nowNs)
+                }
+                window.addLast(Pair(nowNs, read))
+                while (window.size > 2 && (nowNs - window.first().first) > 1_200_000_000L) {
+                    window.removeFirst()
+                }
+                val oldest = window.first()
+                val dtSec = ((nowNs - oldest.first) / 1_000_000_000.0).coerceAtLeast(0.15)
+                val liveBps = ((read - oldest.second).coerceAtLeast(0L) / dtSec).toLong()
                 val frac = (read.toFloat() / targetBytes.toFloat()).coerceIn(0f, 1f)
-                onProgress(frac, bps)
+                onProgress(frac, liveBps)
                 if (read >= targetBytes) break
-                delay(250L)
             }
         }
 
@@ -1133,12 +1146,22 @@ class SpeedTestEngine {
         workers.awaitAll()
         monitor.cancel()
 
-        val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+        val endNs = System.nanoTime()
         val finalRead = totalRead.get()
         if (finalRead == 0L && !cancelled.get()) {
             throw IllegalStateException("Download failed")
         }
-        val finalBps = (finalRead / elapsedSec).toLong()
+
+        // محاسبه میانگین واقعی پایدار (با حذف 0.4 ثانیه گرم شدن اولیه TCP در صورت طولانی بودن تست)
+        val wB = warmupBytes.get()
+        val wT = warmupTimeNs.get()
+        val finalBps = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalRead > wB) {
+            val steadySec = (endNs - wT) / 1_000_000_000.0
+            ((finalRead - wB) / steadySec).toLong()
+        } else {
+            val elapsedSec = ((endNs - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+            (finalRead / elapsedSec).toLong()
+        }
         onProgress(1f, finalBps)
         finalBps
     }
@@ -1161,10 +1184,11 @@ class SpeedTestEngine {
                 conn = (URL(activeUrl).openConnection() as HttpsURLConnection).apply {
                     connectTimeout = 8000
                     readTimeout = 12000
+                    instanceFollowRedirects = true
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/1.3")
+                    setRequestProperty("User-Agent", "BitRadar/2.0")
                 }
                 if (conn.responseCode !in 200..299) {
                     if (activeUrl != fallbackUrl) {
@@ -1203,17 +1227,31 @@ class SpeedTestEngine {
     ): Long = coroutineScope {
         val totalSent = AtomicLong(0L)
         val startTimeNs = System.nanoTime()
-        val perConnTarget = (targetBytes / connections).coerceAtLeast(1024L * 1024L)
+        val warmupBytes = AtomicLong(-1L)
+        val warmupTimeNs = AtomicLong(-1L)
+        val perConnTarget = (targetBytes / connections).coerceAtLeast(512L * 1024L)
 
         val monitor = async(Dispatchers.IO) {
+            val window = ArrayDeque<Pair<Long, Long>>()
+            window.addLast(Pair(startTimeNs, 0L))
             while (isActive && !cancelled.get()) {
+                delay(200L)
+                val nowNs = System.nanoTime()
                 val sent = totalSent.get()
-                val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                val bps = (sent / elapsedSec).toLong()
+                if (warmupBytes.get() < 0L && (nowNs - startTimeNs) >= 400_000_000L && sent > 0L) {
+                    warmupBytes.set(sent)
+                    warmupTimeNs.set(nowNs)
+                }
+                window.addLast(Pair(nowNs, sent))
+                while (window.size > 2 && (nowNs - window.first().first) > 1_200_000_000L) {
+                    window.removeFirst()
+                }
+                val oldest = window.first()
+                val dtSec = ((nowNs - oldest.first) / 1_000_000_000.0).coerceAtLeast(0.15)
+                val liveBps = ((sent - oldest.second).coerceAtLeast(0L) / dtSec).toLong()
                 val frac = (sent.toFloat() / targetBytes.toFloat()).coerceIn(0f, 1f)
-                onProgress(frac, bps)
+                onProgress(frac, liveBps)
                 if (sent >= targetBytes) break
-                delay(250L)
             }
         }
 
@@ -1225,12 +1263,21 @@ class SpeedTestEngine {
         workers.awaitAll()
         monitor.cancel()
 
-        val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+        val endNs = System.nanoTime()
         val finalSent = totalSent.get()
         if (finalSent == 0L && !cancelled.get()) {
             throw IllegalStateException("Upload failed")
         }
-        val finalBps = (finalSent / elapsedSec).toLong()
+
+        val wB = warmupBytes.get()
+        val wT = warmupTimeNs.get()
+        val finalBps = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalSent > wB) {
+            val steadySec = (endNs - wT) / 1_000_000_000.0
+            ((finalSent - wB) / steadySec).toLong()
+        } else {
+            val elapsedSec = ((endNs - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+            (finalSent / elapsedSec).toLong()
+        }
         onProgress(1f, finalBps)
         finalBps
     }
@@ -1240,12 +1287,15 @@ class SpeedTestEngine {
         limitBytes: Long,
         counter: AtomicLong
     ) {
-        val chunkSize = 2 * 1024 * 1024L
-        val buffer = ByteArray(32 * 1024) { 0x5A }
+        // اندازه بسته تطبیقی (شروع با 256 کیلوبایت برای جلوگیری از تایم اوت در خطوط ضعیف و افزایش خودکار در خطوط سریع)
+        var chunkSize = 256L * 1024L
+        val buffer = ByteArray(16 * 1024) { 0x5A }
         var remaining = limitBytes
+        var consecutiveErrors = 0
 
-        while (remaining > 0L && !cancelled.get()) {
+        while (remaining > 0L && !cancelled.get() && consecutiveErrors < 3) {
             val partBytes = minOf(remaining, chunkSize)
+            val chunkStartNs = System.nanoTime()
             var conn: HttpsURLConnection? = null
             try {
                 conn = (URL(uploadUrl).openConnection() as HttpsURLConnection).apply {
@@ -1256,7 +1306,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/1.3")
+                    setRequestProperty("User-Agent", "BitRadar/2.0")
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
@@ -1269,9 +1319,20 @@ class SpeedTestEngine {
                     }
                     os.flush()
                 }
+                val code = conn.responseCode
                 runCatching { conn.inputStream.use { it.readBytes() } }
+                if (code in 200..299) {
+                    consecutiveErrors = 0
+                    val chunkSec = (System.nanoTime() - chunkStartNs) / 1_000_000_000.0
+                    if (chunkSec < 0.6 && chunkSize < 1024L * 1024L) {
+                        chunkSize = (chunkSize * 2L).coerceAtMost(1024L * 1024L)
+                    }
+                } else {
+                    consecutiveErrors++
+                }
             } catch (_: Exception) {
-                break
+                consecutiveErrors++
+                chunkSize = (chunkSize / 2L).coerceAtLeast(128L * 1024L)
             } finally {
                 conn?.disconnect()
             }
