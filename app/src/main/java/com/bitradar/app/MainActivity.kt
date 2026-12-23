@@ -217,6 +217,18 @@ private fun BitRadarRootApp(
         floatingTopY = displayConfig.floatingTopY
     }
 
+    // نگهبان خودکار: اگر سرویس پس زمینه توسط سیستم متوقف شد، بلافاصله زنده می شود تا گراف و شمارنده قفل نشوند
+    LaunchedEffect(liveNotif, resumeTick) {
+        if (!liveNotif) return@LaunchedEffect
+        while (isActive) {
+            delay(6000L)
+            val ageMs = System.currentTimeMillis() - TrafficMonitorService.liveSnapshot.value.timestamp
+            if (ageMs > 5500L) {
+                TrafficMonitorService.start(context)
+            }
+        }
+    }
+
     val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
     var coreRange by remember { mutableStateOf(TimeRange.TODAY) }
     var coreFilter by remember { mutableStateOf(NetworkFilter.ALL) }
@@ -240,7 +252,6 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    // بروزرسانی منظم و صعودی آمار هسته و شمارنده دستی (بدون هیچ افت عددی در زمان بیکاری)
     LaunchedEffect(coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
         var tick = 0
         while (isActive) {
@@ -256,7 +267,6 @@ private fun BitRadarRootApp(
         }
     }
 
-    // رصد و بروزرسانی زنده مصرف برنامه ها هر 2 ثانیه هنگام حضور در تب برنامه ها
     LaunchedEffect(selectedTab, appsRange, resumeTick, manualRefreshCounter) {
         if (selectedTab == 2) {
             if (appItems.isEmpty()) appsLoading = true
@@ -326,7 +336,7 @@ private fun BitRadarRootApp(
                             onReset = { filter ->
                                 val now = System.currentTimeMillis()
                                 db.resetManual(filter)
-                                LiveTrafficBridge.resetPreview(filter)
+                                LiveTrafficBridge.resetManualPreview(filter)
                                 when (filter) {
                                     NetworkFilter.ALL -> {
                                         prefs.manualResetWifiAt = now
@@ -343,10 +353,14 @@ private fun BitRadarRootApp(
                                         mobileResetAt = now
                                     }
                                 }
+                                if (liveNotif) TrafficMonitorService.start(context)
                                 manualRefreshCounter++
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
-                            onRefresh = { manualRefreshCounter++ }
+                            onRefresh = {
+                                if (liveNotif) TrafficMonitorService.start(context)
+                                manualRefreshCounter++
+                            }
                         )
 
                         2 -> AppsUsageScreen(
