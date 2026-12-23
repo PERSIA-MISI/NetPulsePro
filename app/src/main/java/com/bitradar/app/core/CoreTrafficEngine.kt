@@ -54,69 +54,98 @@ private data class TimeSlotBucket(
 )
 
 /**
- * پل مشترک و یکپارچه با قفل صعودی برای تمام بازه ها تا هنگام بیکاری هرگز عدد مصرف به عقب برنگردد
+ * پل مشترک با جداسازی کامل حافظه موقت هسته و شمارنده دستی، و صفرسازی تمیز هنگام همگام سازی هسته
+ * تا هیچ ته‌مانده آپلود شبح (Ghost TX) انباشته نشود.
  */
 object LiveTrafficBridge {
     private val lock = Any()
 
-    private var previewWifiRx: Long = 0L
-    private var previewWifiTx: Long = 0L
-    private var previewMobRx: Long = 0L
-    private var previewMobTx: Long = 0L
+    private var coreWifiRx: Long = 0L
+    private var coreWifiTx: Long = 0L
+    private var coreMobRx: Long = 0L
+    private var coreMobTx: Long = 0L
 
-    // قفل صعودی جداگانه برای هر بازه زمانی و نقطه شروع ثابت آن
+    private var manualWifiRx: Long = 0L
+    private var manualWifiTx: Long = 0L
+    private var manualMobRx: Long = 0L
+    private var manualMobTx: Long = 0L
+
     private val rangeAnchorMap = mutableMapOf<TimeRange, Long>()
     private val rangeHighWater = mutableMapOf<TimeRange, CombinedTraffic>()
 
-    fun addUnflushedPreview(deltas: CombinedTraffic, nowMs: Long = System.currentTimeMillis()) {
+    fun addUnflushedPreview(deltas: CombinedTraffic) {
         if (deltas.grandTotal <= 0L) return
         synchronized(lock) {
-            previewWifiRx += deltas.wifi.rxBytes.coerceAtLeast(0L)
-            previewWifiTx += deltas.wifi.txBytes.coerceAtLeast(0L)
-            previewMobRx += deltas.mobile.rxBytes.coerceAtLeast(0L)
-            previewMobTx += deltas.mobile.txBytes.coerceAtLeast(0L)
+            val wRx = deltas.wifi.rxBytes.coerceAtLeast(0L)
+            val wTx = deltas.wifi.txBytes.coerceAtLeast(0L)
+            val mRx = deltas.mobile.rxBytes.coerceAtLeast(0L)
+            val mTx = deltas.mobile.txBytes.coerceAtLeast(0L)
+
+            coreWifiRx += wRx
+            coreWifiTx += wTx
+            coreMobRx += mRx
+            coreMobTx += mTx
+
+            manualWifiRx += wRx
+            manualWifiTx += wTx
+            manualMobRx += mRx
+            manualMobTx += mTx
         }
     }
 
-    fun onKernelFlushed(flushed: CombinedTraffic) {
+    /**
+     * به محض ثبت آمار رسمی از کارت شبکه فیزیکی هسته، پیش نمایش موقت همان شبکه کامل صفر می شود
+     * تا هیچ خطای تجمعی یا آپلود شبح باقی نماند.
+     */
+    fun onKernelFlushed(wifiFlushed: Boolean, mobileFlushed: Boolean) {
         synchronized(lock) {
-            previewWifiRx = (previewWifiRx - flushed.wifi.rxBytes).coerceAtLeast(0L)
-            previewWifiTx = (previewWifiTx - flushed.wifi.txBytes).coerceAtLeast(0L)
-            previewMobRx = (previewMobRx - flushed.mobile.rxBytes).coerceAtLeast(0L)
-            previewMobTx = (previewMobTx - flushed.mobile.txBytes).coerceAtLeast(0L)
+            if (wifiFlushed) {
+                coreWifiRx = 0L
+                coreWifiTx = 0L
+                manualWifiRx = 0L
+                manualWifiTx = 0L
+            }
+            if (mobileFlushed) {
+                coreMobRx = 0L
+                coreMobTx = 0L
+                manualMobRx = 0L
+                manualMobTx = 0L
+            }
         }
     }
 
-    // حذف کامل پاکسازی هنگام بیکاری برای جلوگیری از افت کیلوبایت به کیلوبایت اعداد
-    fun expireIdleNoise(nowMs: Long = System.currentTimeMillis()) {
-        // عمداً غیرفعال است تا پیش نمایش زنده هرگز به صورت مصنوعی کم نشود
-    }
-
-    fun resetPreview(filter: NetworkFilter) {
+    fun resetManualPreview(filter: NetworkFilter) {
         synchronized(lock) {
             when (filter) {
                 NetworkFilter.ALL -> {
-                    previewWifiRx = 0L
-                    previewWifiTx = 0L
-                    previewMobRx = 0L
-                    previewMobTx = 0L
+                    manualWifiRx = 0L
+                    manualWifiTx = 0L
+                    manualMobRx = 0L
+                    manualMobTx = 0L
                 }
                 NetworkFilter.WIFI -> {
-                    previewWifiRx = 0L
-                    previewWifiTx = 0L
+                    manualWifiRx = 0L
+                    manualWifiTx = 0L
                 }
                 NetworkFilter.MOBILE -> {
-                    previewMobRx = 0L
-                    previewMobTx = 0L
+                    manualMobRx = 0L
+                    manualMobTx = 0L
                 }
             }
         }
     }
 
-    fun getPreview(): CombinedTraffic = synchronized(lock) {
+    fun getCorePreview(): CombinedTraffic = synchronized(lock) {
         CombinedTraffic(
-            wifi = TrafficBytes(previewWifiRx, previewWifiTx),
-            mobile = TrafficBytes(previewMobRx, previewMobTx)
+            wifi = TrafficBytes(coreWifiRx, coreWifiTx),
+            mobile = TrafficBytes(coreMobRx, coreMobTx)
+        )
+    }
+
+    fun getManualPreview(): CombinedTraffic = synchronized(lock) {
+        CombinedTraffic(
+            wifi = TrafficBytes(manualWifiRx, manualWifiTx),
+            mobile = TrafficBytes(manualMobRx, manualMobTx)
         )
     }
 
@@ -159,8 +188,7 @@ class CoreTrafficEngine(
     private var cachedVpnUids: Set<Int> = emptySet()
     private var lastVpnScanTime: Long = 0L
 
-    // حافظه لحظه ای برای محاسبه سرعت زنده تک تک برنامه ها در تب برنامه ها
-    private val appPrevTotals = mutableMapOf<Int, Pair<Long, Long>>() // uid -> (totalBytes, timeMs)
+    private val appPrevTotals = mutableMapOf<Int, Pair<Long, Long>>()
     private val appLastRange = mutableMapOf<String, TimeRange>()
 
     fun isVpnActive(): Boolean {
@@ -280,14 +308,14 @@ class CoreTrafficEngine(
         )
     }
 
-    fun computeRawWifiDelta(prev: PhysicalCounterSample, curr: PhysicalCounterSample): Long {
-        if (!prev.valid || !curr.valid || prev.fromProcNetDev || curr.fromProcNetDev) return 0L
+    fun computeRawWifiRxTxDelta(prev: PhysicalCounterSample, curr: PhysicalCounterSample): Pair<Long, Long> {
+        if (!prev.valid || !curr.valid || prev.fromProcNetDev || curr.fromProcNetDev) return Pair(0L, 0L)
         val maxSpike = 250L * 1024L * 1024L
         val dTotalRx = safeDelta(prev.totalRx, curr.totalRx, maxSpike)
         val dTotalTx = safeDelta(prev.totalTx, curr.totalTx, maxSpike)
         val dMobRx = safeDelta(prev.mobileRx, curr.mobileRx, maxSpike)
         val dMobTx = safeDelta(prev.mobileTx, curr.mobileTx, maxSpike)
-        return (dTotalRx - dMobRx).coerceAtLeast(0L) + (dTotalTx - dMobTx).coerceAtLeast(0L)
+        return Pair((dTotalRx - dMobRx).coerceAtLeast(0L), (dTotalTx - dMobTx).coerceAtLeast(0L))
     }
 
     fun computeCleanLiveDeltas(
@@ -332,11 +360,10 @@ class CoreTrafficEngine(
         var dWifiTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
 
         if (vpnActive && smartFilter) {
-            val autoDiv = displayConfig.autoVpnWifiRatio.toDouble().coerceIn(1.0, 3.0)
-            if (autoDiv > 1.05) {
-                dWifiRx = (dWifiRx.toDouble() / autoDiv).toLong()
-                dWifiTx = (dWifiTx.toDouble() / autoDiv).toLong()
-            }
+            val rxDiv = displayConfig.autoVpnWifiRxRatio.toDouble().coerceIn(1.0, 4.0)
+            val txDiv = displayConfig.autoVpnWifiTxRatio.toDouble().coerceIn(1.0, 4.0)
+            if (rxDiv > 1.05) dWifiRx = (dWifiRx.toDouble() / rxDiv).toLong()
+            if (txDiv > 1.05) dWifiTx = (dWifiTx.toDouble() / txDiv).toLong()
         }
 
         return CombinedTraffic(
@@ -345,12 +372,18 @@ class CoreTrafficEngine(
         )
     }
 
-    fun updateAutoVpnRatio(rawWifiSum: Long, kernelWifiDelta: Long) {
-        if (kernelWifiDelta < 64L * 1024L || rawWifiSum < 64L * 1024L) return
-        val measured = (rawWifiSum.toDouble() / kernelWifiDelta.toDouble()).coerceIn(1.0, 3.0)
-        val old = displayConfig.autoVpnWifiRatio.toDouble()
-        val smoothed = (old * 0.35 + measured * 0.65).coerceIn(1.0, 3.0)
-        displayConfig.autoVpnWifiRatio = smoothed.toFloat()
+    fun updateAutoVpnRxRatio(rawWifiRxSum: Long, kernelWifiRxDelta: Long) {
+        if (kernelWifiRxDelta < 64L * 1024L || rawWifiRxSum < 64L * 1024L) return
+        val measured = (rawWifiRxSum.toDouble() / kernelWifiRxDelta.toDouble()).coerceIn(1.0, 4.0)
+        val old = displayConfig.autoVpnWifiRxRatio.toDouble()
+        displayConfig.autoVpnWifiRxRatio = (old * 0.35 + measured * 0.65).coerceIn(1.0, 4.0).toFloat()
+    }
+
+    fun updateAutoVpnTxRatio(rawWifiTxSum: Long, kernelWifiTxDelta: Long) {
+        if (kernelWifiTxDelta < 32L * 1024L || rawWifiTxSum < 32L * 1024L) return
+        val measured = (rawWifiTxSum.toDouble() / kernelWifiTxDelta.toDouble()).coerceIn(1.0, 4.0)
+        val old = displayConfig.autoVpnWifiTxRatio.toDouble()
+        displayConfig.autoVpnWifiTxRatio = (old * 0.35 + measured * 0.65).coerceIn(1.0, 4.0).toFloat()
     }
 
     private fun safeDelta(prev: Long, curr: Long, maxSpike: Long): Long {
@@ -436,10 +469,6 @@ class CoreTrafficEngine(
         }.getOrNull()
     }
 
-    /**
-     * تراز کردن شروع تمام بازه ها (از جمله 24 ساعته) روی راس ساعت یا نیمه شب محلی
-     * تا پنجره زمانی هر ثانیه جابه جا نشود و عدد مصرف هنگام بیکاری کم نگردد.
-     */
     fun getTimeWindow(range: TimeRange, now: Long = System.currentTimeMillis()): Pair<Long, Long> {
         val futureEnd = now + 4L * 3600L * 1000L
         return when (range) {
@@ -482,30 +511,28 @@ class CoreTrafficEngine(
     fun queryCoreUsage(range: TimeRange): CombinedTraffic {
         val now = System.currentTimeMillis()
         val (start, futureEnd) = getTimeWindow(range, now)
-        val preview = LiveTrafficBridge.getPreview()
+        val preview = LiveTrafficBridge.getCorePreview()
 
-        val rawCandidate = if (range == TimeRange.HOURLY) {
-            val local = db.queryRange("core_hourly", start, now)
-            CombinedTraffic(
-                wifi = TrafficBytes(local.wifi.rxBytes + preview.wifi.rxBytes, local.wifi.txBytes + preview.wifi.txBytes),
-                mobile = TrafficBytes(local.mobile.rxBytes + preview.mobile.rxBytes, local.mobile.txBytes + preview.mobile.txBytes)
-            )
+        val confirmed = if (range == TimeRange.HOURLY) {
+            db.queryRange("core_hourly", start, now)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
-            val osStats = queryOsDeviceStats(start, futureEnd)
-            CombinedTraffic(
-                wifi = TrafficBytes(osStats.wifi.rxBytes + preview.wifi.rxBytes, osStats.wifi.txBytes + preview.wifi.txBytes),
-                mobile = TrafficBytes(osStats.mobile.rxBytes + preview.mobile.rxBytes, osStats.mobile.txBytes + preview.mobile.txBytes)
-            )
+            queryOsDeviceStats(start, futureEnd)
         } else {
-            val local = db.queryRange("core_hourly", start, now)
-            CombinedTraffic(
-                wifi = TrafficBytes(local.wifi.rxBytes + preview.wifi.rxBytes, local.wifi.txBytes + preview.wifi.txBytes),
-                mobile = TrafficBytes(local.mobile.rxBytes + preview.mobile.rxBytes, local.mobile.txBytes + preview.mobile.txBytes)
-            )
+            db.queryRange("core_hourly", start, now)
         }
 
-        // اعمال قفل صعودی برای تمام بازه ها تا در زمان بیکاری حتی 1 بایت هم کم نشود
-        return LiveTrafficBridge.stabilizeMonotonic(range, start, rawCandidate)
+        // قفل صعودی فقط روی آمار تاییدشده هسته اعمال می شود و سپس پیش نمایش زنده به آن اضافه می گردد
+        val stableConfirmed = LiveTrafficBridge.stabilizeMonotonic(range, start, confirmed)
+        return CombinedTraffic(
+            wifi = TrafficBytes(
+                rxBytes = stableConfirmed.wifi.rxBytes + preview.wifi.rxBytes,
+                txBytes = stableConfirmed.wifi.txBytes + preview.wifi.txBytes
+            ),
+            mobile = TrafficBytes(
+                rxBytes = stableConfirmed.mobile.rxBytes + preview.mobile.rxBytes,
+                txBytes = stableConfirmed.mobile.txBytes + preview.mobile.txBytes
+            )
+        )
     }
 
     fun queryManualUsage(period: ManualPeriod): CombinedTraffic {
@@ -530,7 +557,7 @@ class CoreTrafficEngine(
         val mobileStart = maxOf(windowStart, prefs.manualResetMobileAt)
         val wifiPart = db.queryRange("manual_hourly", wifiStart, now).wifi
         val mobilePart = db.queryRange("manual_hourly", mobileStart, now).mobile
-        val preview = LiveTrafficBridge.getPreview()
+        val preview = LiveTrafficBridge.getManualPreview()
 
         return CombinedTraffic(
             wifi = TrafficBytes(wifiPart.rxBytes + preview.wifi.rxBytes, wifiPart.txBytes + preview.wifi.txBytes),
@@ -558,7 +585,7 @@ class CoreTrafficEngine(
 
     private fun queryAccurateHourlyChart(startHourMillis: Long, count: Int, now: Long): List<HourlyPoint> {
         val localPoints = db.queryHourlyWindowLocal(startHourMillis, count)
-        val preview = LiveTrafficBridge.getPreview()
+        val preview = LiveTrafficBridge.getCorePreview()
         val currentHourStart = TrafficDatabase.alignToHour(now)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
@@ -816,10 +843,6 @@ class CoreTrafficEngine(
         )
     }
 
-    /**
-     * رصد زنده و لحظه ای مصرف تفکیکی برنامه ها (با پایان بازه آینده برای دریافت مستقیم شمارنده فعال eBPF)
-     * همراه با محاسبه سرعت لحظه ای هر برنامه فعال.
-     */
     fun queryPerAppUsage(range: TimeRange): List<AppUsageItem> {
         return runCatching {
             val now = System.currentTimeMillis()
