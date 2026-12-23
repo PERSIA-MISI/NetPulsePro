@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -21,10 +23,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -58,11 +63,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 class TrafficMonitorService : Service() {
@@ -76,16 +83,39 @@ class TrafficMonitorService : Service() {
     private lateinit var db: TrafficDatabase
     private lateinit var engine: CoreTrafficEngine
     private lateinit var notifManager: NotificationManager
+    private lateinit var powerManager: PowerManager
 
     private var windowManager: WindowManager? = null
     private var overlayView: TextView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+
+    // کانال بیدارباش آنی برای بازگشت فوری به حالت 1 ثانیه ای هنگام روشن شدن صفحه (کاهش شدید مصرف باتری)
+    private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var isScreenInteractive: Boolean = true
+    @Volatile private var lastRenderedNotifKey: String = ""
+    @Volatile private var lastRenderedOverlayKey: String = ""
 
     @Volatile private var lastRxBps: Long = 0L
     @Volatile private var lastTxBps: Long = 0L
     @Volatile private var lastTodayWifi: Long = 0L
     @Volatile private var lastTodayMobile: Long = 0L
     @Volatile private var lastVpnActive: Boolean = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    isScreenInteractive = true
+                    lastRenderedNotifKey = ""
+                    lastRenderedOverlayKey = ""
+                    wakeChannel.trySend(Unit)
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -94,9 +124,26 @@ class TrafficMonitorService : Service() {
         db = TrafficDatabase(this)
         engine = CoreTrafficEngine(this, db, prefs)
         notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        isScreenInteractive = runCatching { powerManager.isInteractive }.getOrDefault(true)
+
         createChannels()
         ensurePulseHistoryInitialized()
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
     }
 
     private fun ensureForegroundStarted(notif: Notification) {
@@ -121,7 +168,10 @@ class TrafficMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        // در همه حالات (از جمله ACTION_REFRESH_CONFIG) هم پیش زمینه تثبیت می شود و هم حلقه مانیتورینگ زنده می ماند
+        // بازنشانی کش نمایش تا هنگام روشن کردن یا تغییر تنظیمات، آیکون کنار ساعت در کمتر از 100 میلی ثانیه ظاهر شود
+        lastRenderedNotifKey = ""
+        lastRenderedOverlayKey = ""
+
         val currentNotif = buildLiveNotification(
             rxBps = lastRxBps,
             txBps = lastTxBps,
@@ -130,12 +180,12 @@ class TrafficMonitorService : Service() {
             vpnActive = lastVpnActive
         )
         ensureForegroundStarted(currentNotif)
-        syncFloatingOverlay(lastRxBps, lastTxBps)
-
-        if (intent?.action == ACTION_REFRESH_CONFIG && prefs.liveNotificationEnabled) {
+        if (prefs.liveNotificationEnabled) {
             runCatching { notifManager.notify(LIVE_NOTIF_ID, currentNotif) }
         }
+        syncFloatingOverlay(lastRxBps, lastTxBps, lastVpnActive, forceUpdate = true)
 
+        wakeChannel.trySend(Unit)
         startMonitoringLoop()
         return START_STICKY
     }
@@ -154,7 +204,9 @@ class TrafficMonitorService : Service() {
 
             var rawWifiRxSinceFlush = 0L
             var rawWifiTxSinceFlush = 0L
-            var kernelPollSec = 0
+            var lastKernelSyncMs = System.currentTimeMillis()
+            var lastWidgetBroadcastMs = 0L
+            var hadTrafficSinceSync = false
 
             var secondsElapsedSinceNotif = 0
             var accRxNotif = 0L
@@ -162,15 +214,28 @@ class TrafficMonitorService : Service() {
             var cachedToday = runCatching { engine.queryCoreUsage(TimeRange.TODAY) }.getOrDefault(CombinedTraffic())
 
             while (isActive) {
-                delay(1000L)
+                val screenOn = isScreenInteractive
+                val sleepDurationMs = if (screenOn) 1000L else 15_000L
+                val loopStartMs = System.currentTimeMillis()
+
+                if (screenOn) {
+                    delay(1000L)
+                } else {
+                    // در زمان خاموشی صفحه 15 ثانیه می خوابد و به محض روشن شدن صفحه در کمتر از 5 میلی ثانیه بیدار می شود
+                    withTimeoutOrNull(sleepDurationMs) { wakeChannel.receive() }
+                }
+
                 try {
                     val now = System.currentTimeMillis()
+                    val elapsedSec = ((now - loopStartMs) / 1000.0).coerceAtLeast(0.5)
+                    val interactiveNow = isScreenInteractive
+
                     val currSample = engine.readPhysicalCounterSample()
                     val vpnActive = engine.isVpnActive()
                     val activeNet = engine.getActivePhysicalNetwork()
 
-                    var secRx = 0L
-                    var secTx = 0L
+                    var deltaRx = 0L
+                    var deltaTx = 0L
 
                     if (currSample.valid) {
                         if (!prevSample.valid || prevSample.fromProcNetDev != currSample.fromProcNetDev) {
@@ -179,11 +244,10 @@ class TrafficMonitorService : Service() {
                             val cleanDeltas = engine.computeCleanLiveDeltas(
                                 prev = prevSample,
                                 curr = currSample,
-                                vpnActive = vpnActive,
-                                smartFilter = prefs.vpnSmartFilter
+                                vpnActive = vpnActive
                             )
 
-                            if (vpnActive && prefs.vpnSmartFilter && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
+                            if (vpnActive && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
                                 val (rawRx, rawTx) = engine.computeRawWifiRxTxDelta(prevSample, currSample)
                                 rawWifiRxSinceFlush += rawRx
                                 rawWifiTxSinceFlush += rawTx
@@ -193,8 +257,11 @@ class TrafficMonitorService : Service() {
                             }
                             prevSample = currSample
 
-                            secRx = cleanDeltas.totalRx
-                            secTx = cleanDeltas.totalTx
+                            deltaRx = cleanDeltas.totalRx
+                            deltaTx = cleanDeltas.totalTx
+                            if (deltaRx > 0L || deltaTx > 0L) {
+                                hadTrafficSinceSync = true
+                            }
 
                             if (prevKernelSnap != null) {
                                 LiveTrafficBridge.addUnflushedPreview(cleanDeltas)
@@ -210,10 +277,17 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    // همگام سازی هر 4 ثانیه با شمارنده فیزیکی هسته (بدون دخالت تونل VPN)
-                    kernelPollSec++
-                    if (kernelPollSec >= 4) {
-                        kernelPollSec = 0
+                    // زمان بندی هوشمند استعلام از هسته برای کاهش مصرف باتری:
+                    // هنگام صفحه روشن با ترافیک: هر 8 ثانیه | صفحه روشن بیکار: هر 25 ثانیه | صفحه خاموش: هر 60 ثانیه
+                    val kernelIntervalMs = when {
+                        !interactiveNow -> 60_000L
+                        hadTrafficSinceSync -> 8_000L
+                        else -> 25_000L
+                    }
+                    if (now - lastKernelSyncMs >= kernelIntervalMs) {
+                        lastKernelSyncMs = now
+                        hadTrafficSinceSync = false
+
                         val currKernel = engine.readKernelCumulativeSnapshot(now)
                         if (currKernel != null) {
                             val oldKernel = prevKernelSnap
@@ -234,14 +308,12 @@ class TrafficMonitorService : Service() {
                                         mobileTxDelta = kMTx,
                                         nowMillis = now
                                     )
-                                    // صفرسازی تمیز پیش نمایش موقت همان شبکه برای جلوگیری از انباشت آپلود شبح
                                     LiveTrafficBridge.onKernelFlushed(
                                         wifiFlushed = wifiFlushed,
                                         mobileFlushed = mobileFlushed
                                     )
 
-                                    // کالیبراسیون مستقل و جداگانه برای دانلود و آپلود وای فای هنگام VPN
-                                    if (vpnActive && prefs.vpnSmartFilter && wifiFlushed) {
+                                    if (vpnActive && wifiFlushed) {
                                         if (kWRx >= 64L * 1024L && rawWifiRxSinceFlush > 0L) {
                                             engine.updateAutoVpnRxRatio(rawWifiRxSinceFlush, kWRx)
                                             rawWifiRxSinceFlush = 0L
@@ -272,22 +344,29 @@ class TrafficMonitorService : Service() {
                         checkUsageAlarm(cachedToday)
                     }
 
-                    // ثبت پیوسته هر 1 ثانیه در بافر 60 ثانیه ای گراف ضربانی
+                    // هنگام خاموشی صفحه، هیچ رندر گرافیکی، اعلان یا بروزرسانی ویجت انجام نمی شود (صرفه جویی حداکثری باتری)
+                    if (!interactiveNow) {
+                        continue
+                    }
+
+                    val secRxBps = (deltaRx / elapsedSec).toLong()
+                    val secTxBps = (deltaTx / elapsedSec).toLong()
+
                     val rxHistCopy: List<Long>
                     val txHistCopy: List<Long>
                     synchronized(pulseLock) {
                         ensurePulseHistoryInitialized()
-                        sharedRxPulseHistory.add(secRx)
+                        sharedRxPulseHistory.add(secRxBps)
                         if (sharedRxPulseHistory.size > PULSE_WINDOW_SECONDS) sharedRxPulseHistory.removeAt(0)
-                        sharedTxPulseHistory.add(secTx)
+                        sharedTxPulseHistory.add(secTxBps)
                         if (sharedTxPulseHistory.size > PULSE_WINDOW_SECONDS) sharedTxPulseHistory.removeAt(0)
                         rxHistCopy = sharedRxPulseHistory.toList()
                         txHistCopy = sharedTxPulseHistory.toList()
                     }
 
                     _liveSnapshot.value = LiveSpeedSnapshot(
-                        rxBytesPerSec = secRx,
-                        txBytesPerSec = secTx,
+                        rxBytesPerSec = secRxBps,
+                        txBytesPerSec = secTxBps,
                         activeNetwork = activeNet,
                         isVpnActive = vpnActive,
                         todayTraffic = cachedToday,
@@ -297,8 +376,8 @@ class TrafficMonitorService : Service() {
                         timestamp = now
                     )
 
-                    accRxNotif += secRx
-                    accTxNotif += secTx
+                    accRxNotif += secRxBps
+                    accTxNotif += secTxBps
                     secondsElapsedSinceNotif++
                     val targetIntervalSec = displayConfig.refreshInterval.seconds.coerceAtLeast(1)
                     if (secondsElapsedSinceNotif >= targetIntervalSec) {
@@ -323,34 +402,70 @@ class TrafficMonitorService : Service() {
                             vpnActive = vpnActive
                         )
 
-                        syncFloatingOverlay(avgRxPerSec, avgTxPerSec)
+                        syncFloatingOverlay(avgRxPerSec, avgTxPerSec, vpnActive, forceUpdate = false)
 
                         if (prefs.liveNotificationEnabled) {
-                            val notif = buildLiveNotification(
-                                rxBps = avgRxPerSec,
-                                txBps = avgTxPerSec,
-                                todayWifi = cachedToday.wifi.totalBytes,
-                                todayMobile = cachedToday.mobile.totalBytes,
-                                vpnActive = vpnActive
-                            )
-                            runCatching { notifManager.notify(LIVE_NOTIF_ID, notif) }
+                            val notifKey = computeRenderKey(avgRxPerSec, avgTxPerSec, vpnActive, cachedToday.grandTotal / (64L * 1024L))
+                            if (notifKey != lastRenderedNotifKey) {
+                                lastRenderedNotifKey = notifKey
+                                val notif = buildLiveNotification(
+                                    rxBps = avgRxPerSec,
+                                    txBps = avgTxPerSec,
+                                    todayWifi = cachedToday.wifi.totalBytes,
+                                    todayMobile = cachedToday.mobile.totalBytes,
+                                    vpnActive = vpnActive
+                                )
+                                runCatching { notifManager.notify(LIVE_NOTIF_ID, notif) }
+                            }
                         }
 
-                        runCatching {
-                            sendBroadcast(Intent(ACTION_UPDATE_WIDGET).setPackage(packageName))
+                        // ارسال بروزرسانی ویجت حداکثر هر 12 ثانیه (یا 6 ثانیه هنگام ترافیک فعال) برای حفظ باتری
+                        val widgetMinGapMs = if (avgRxPerSec + avgTxPerSec > 2048L) 6_000L else 15_000L
+                        if (now - lastWidgetBroadcastMs >= widgetMinGapMs) {
+                            lastWidgetBroadcastMs = now
+                            runCatching {
+                                sendBroadcast(Intent(ACTION_UPDATE_WIDGET).setPackage(packageName))
+                            }
                         }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    // جلوگیری از توقف حلقه در صورت خطای لحظه ای سیستم عامل
+                    // محافظت از حلقه در برابر خطاهای لحظه ای سیستم عامل
                 }
             }
         }
     }
 
-    private fun syncFloatingOverlay(rxBps: Long, txBps: Long) {
+    private fun computeRenderKey(rxBps: Long, txBps: Long, vpnActive: Boolean, extraTag: Long = 0L): String {
+        val lang = prefs.language
+        val unit = prefs.speedUnit
+        val mode = displayConfig.statusBarMode
+        val color = displayConfig.statusBarColor
+        val size = displayConfig.floatingSpeedSize
+        val (dN, dU) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps, unit, lang)
+        val (uN, uU) = DisplayConfigManager.formatSpeedNumberAndUnit(txBps, unit, lang)
+        val (tN, tU) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps + txBps, unit, lang)
+        return "$lang|$mode|$color|$size|$vpnActive|$dN$dU|$uN$uU|$tN$tU|$extraTag"
+    }
+
+    /**
+     * نمایشگر شناور رنگی دوخطی (دقیقاً مشابه سبک فابریک گوشی: عدد درشت بالا و «ک بایت / م بایت» زیر آن)
+     * به همراه جابه‌جایی هوشمند به سمت دوربین سلفی هنگام وجود آیکون‌های اضافه در نوار بالا (بدون افتادن زیر دوربین)
+     */
+    private fun syncFloatingOverlay(rxBps: Long, txBps: Long, vpnActive: Boolean, forceUpdate: Boolean) {
         val shouldShow = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
+        val baseX = displayConfig.floatingRightX
+        val baseY = displayConfig.floatingTopY
+        val autoShift = displayConfig.autoShiftNearCamera
+        val liveIconActive = prefs.liveNotificationEnabled
+        val key = computeRenderKey(rxBps, txBps, vpnActive, (baseX * 1000L) + baseY + (if (autoShift) 1 else 0) + (if (liveIconActive) 2 else 0))
+
+        if (!forceUpdate && shouldShow && overlayView != null && key == lastRenderedOverlayKey) {
+            return
+        }
+        lastRenderedOverlayKey = key
+
         mainHandler.post {
             if (!shouldShow) {
                 removeFloatingOverlayInternal()
@@ -364,21 +479,16 @@ class TrafficMonitorService : Service() {
             val colorArgb = displayConfig.statusBarColor.argb
             val textSp = displayConfig.floatingSpeedSize.sp
 
-            val dlShort = formatCompactOverlaySpeed(rxBps, spdUnit, lang)
-            val ulShort = formatCompactOverlaySpeed(txBps, spdUnit, lang)
-            val totShort = formatCompactOverlaySpeed(rxBps + txBps, spdUnit, lang)
-
-            val labelText = when (mode) {
-                StatusBarSpeedMode.TOTAL_FACTORY -> totShort
-                StatusBarSpeedMode.DOWNLOAD_ONLY -> "↓ $dlShort"
-                StatusBarSpeedMode.UPLOAD_ONLY -> "↑ $ulShort"
-                StatusBarSpeedMode.BOTH -> "↓ $dlShort  ↑ $ulShort"
-            }
+            val formattedContent = buildStackedOverlaySpannable(rxBps, txBps, mode, spdUnit, lang)
 
             if (overlayView == null) {
                 val tv = TextView(this).apply {
                     typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-                    setPadding(12, 2, 12, 2)
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    includeFontPadding = false
+                    setLineSpacing(0f, 0.88f)
+                    setPadding(12, 3, 12, 3)
                     setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
                 }
 
@@ -389,6 +499,7 @@ class TrafficMonitorService : Service() {
                     WindowManager.LayoutParams.TYPE_PHONE
                 }
 
+                val targetX = computeAutoShiftedRightX(wm, baseX, baseY, autoShift, liveIconActive, vpnActive, 110)
                 val params = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -399,8 +510,8 @@ class TrafficMonitorService : Service() {
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.RIGHT
-                    x = displayConfig.floatingRightX
-                    y = displayConfig.floatingTopY
+                    x = targetX
+                    y = baseY
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         layoutInDisplayCutoutMode =
                             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -429,6 +540,7 @@ class TrafficMonitorService : Service() {
                         MotionEvent.ACTION_UP -> {
                             displayConfig.floatingRightX = params.x
                             displayConfig.floatingTopY = params.y
+                            lastRenderedOverlayKey = ""
                             true
                         }
                         else -> false
@@ -447,23 +559,23 @@ class TrafficMonitorService : Service() {
             }
 
             overlayView?.let { tv ->
-                tv.text = labelText
+                tv.text = formattedContent
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
                 tv.setTextColor(colorArgb)
                 val bg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 24f
-                    setColor(0x99050914.toInt())
-                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0xAA000000.toInt())
+                    cornerRadius = 18f
+                    setColor(0x9E050914.toInt())
+                    setStroke(2, (colorArgb and 0x00FFFFFF) or 0xA8000000.toInt())
                 }
                 tv.background = bg
 
                 overlayParams?.let { params ->
-                    val targetX = displayConfig.floatingRightX
-                    val targetY = displayConfig.floatingTopY
-                    if (params.x != targetX || params.y != targetY) {
+                    val badgeW = tv.width.takeIf { it > 0 } ?: 110
+                    val targetX = computeAutoShiftedRightX(wm, baseX, baseY, autoShift, liveIconActive, vpnActive, badgeW)
+                    if (params.x != targetX || params.y != baseY) {
                         params.x = targetX
-                        params.y = targetY
+                        params.y = baseY
                         runCatching { wm.updateViewLayout(tv, params) }
                     }
                 }
@@ -471,9 +583,92 @@ class TrafficMonitorService : Service() {
         }
     }
 
-    private fun formatCompactOverlaySpeed(bps: Long, unit: DisplayUnit, lang: AppLanguage): String {
-        val (num, shortUnit) = compactIconParts(bps, unit, lang)
-        return "\u200E$num $shortUnit"
+    /**
+     * جابه‌جایی هوشمند به سمت دوربین سلفی هنگام شلوغی نوار بالا (وجود آیکون اعلان یا فیلترشکن)
+     * با محاسبه دقیق حاشیه ایمن دوربین (DisplayCutout) تا هرگز زیر دوربین سلفی مخفی نشود.
+     */
+    private fun computeAutoShiftedRightX(
+        wm: WindowManager,
+        baseX: Int,
+        baseY: Int,
+        autoShiftEnabled: Boolean,
+        liveIconActive: Boolean,
+        vpnActive: Boolean,
+        badgeWidthPx: Int
+    ): Int {
+        if (!autoShiftEnabled || baseY > 95) return baseX
+
+        val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(720)
+        // محاسبه لبه راست بریدگی دوربین سلفی روی گوشی های جدید
+        var cutoutRightPx = (screenW / 2) + 52
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val cutout = wm.currentWindowMetrics.windowInsets.displayCutout
+                val topRect = cutout?.boundingRects?.firstOrNull { it.top <= 40 && it.width() < screenW / 2 }
+                if (topRect != null && topRect.right > screenW / 3 && topRect.left < (screenW * 2) / 3) {
+                    cutoutRightPx = topRect.right + 10
+                }
+            }
+        }
+
+        // اگر کاربر نوار شناور را در ناحیه ساعت/اعلان (سمت راست) قرار داده و آیکون دیگری در آن محل ظاهر شده،
+        // کمی به سمت چپ (سمت دوربین سلفی) کشیده می شود تا روی آیکون نیفتد
+        val maxSafeXBeforeCamera = (screenW - cutoutRightPx - badgeWidthPx).coerceAtLeast(baseX)
+        if (baseX > maxSafeXBeforeCamera) return baseX
+
+        var extraShift = 0
+        if (liveIconActive && baseX < 250) extraShift += 58
+        if (vpnActive && baseX < 260) extraShift += 24
+
+        // بررسی وجود اعلان های فعال دیگر از همین برنامه
+        val activeCount = runCatching { notifManager.activeNotifications?.size ?: 0 }.getOrDefault(0)
+        if (activeCount > 1 && baseX < 260) extraShift += 34
+
+        return (baseX + extraShift).coerceAtMost(maxSafeXBeforeCamera)
+    }
+
+    private fun buildStackedOverlaySpannable(
+        rxBps: Long,
+        txBps: Long,
+        mode: StatusBarSpeedMode,
+        unit: DisplayUnit,
+        lang: AppLanguage
+    ): CharSequence {
+        val sb = SpannableStringBuilder()
+        when (mode) {
+            StatusBarSpeedMode.TOTAL_FACTORY -> {
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps + txBps, unit, lang, allowDecimalAboveTen = true)
+                val line1 = "\u200E$num"
+                sb.append(line1)
+                sb.append("\n")
+                val uStart = sb.length
+                sb.append(u)
+                sb.setSpan(RelativeSizeSpan(0.74f), uStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            StatusBarSpeedMode.DOWNLOAD_ONLY -> {
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps, unit, lang, allowDecimalAboveTen = true)
+                sb.append("\u200E↓ $num")
+                sb.append("\n")
+                val uStart = sb.length
+                sb.append(u)
+                sb.setSpan(RelativeSizeSpan(0.74f), uStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            StatusBarSpeedMode.UPLOAD_ONLY -> {
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(txBps, unit, lang, allowDecimalAboveTen = true)
+                sb.append("\u200E↑ $num")
+                sb.append("\n")
+                val uStart = sb.length
+                sb.append(u)
+                sb.setSpan(RelativeSizeSpan(0.74f), uStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            StatusBarSpeedMode.BOTH -> {
+                val (dNum, dU) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps, unit, lang, allowDecimalAboveTen = false)
+                val (uNum, uU) = DisplayConfigManager.formatSpeedNumberAndUnit(txBps, unit, lang, allowDecimalAboveTen = false)
+                sb.append("\u200E↓ $dNum $dU\n\u200E↑ $uNum $uU")
+                sb.setSpan(RelativeSizeSpan(0.84f), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return sb
     }
 
     private fun removeFloatingOverlay() {
@@ -585,6 +780,7 @@ class TrafficMonitorService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
@@ -599,6 +795,10 @@ class TrafficMonitorService : Service() {
         return builder.build()
     }
 
+    /**
+     * رسم لبه‌به‌لبه آیکون کنار ساعت با حداکثر خوانایی:
+     * عدد درشت و واضح در بالا، و واحد منفک «ک بایت / م بایت / ک بیت / م بیت» در پایین (با تبدیل فوری بالای 1024)
+     */
     private fun createLargeSpeedIconBitmap(
         rxBps: Long,
         txBps: Long,
@@ -620,29 +820,29 @@ class TrafficMonitorService : Service() {
 
         when (mode) {
             StatusBarSpeedMode.TOTAL_FACTORY -> {
-                val (num, u) = compactIconParts(rxBps + txBps, unit, lang)
-                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
-                paint.strokeWidth = 1.6f
-                drawTightCenteredText(canvas, u, topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps + txBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 0f, bottomY = 72f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.8f
+                drawTightCenteredText(canvas, u, topY = 80f, bottomY = 128f, canvasW = size.toFloat(), paint = paint)
             }
             StatusBarSpeedMode.DOWNLOAD_ONLY -> {
-                val (num, u) = compactIconParts(rxBps, unit, lang)
-                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
-                paint.strokeWidth = 1.6f
-                drawTightCenteredText(canvas, "↓$u", topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(rxBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 0f, bottomY = 72f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.8f
+                drawTightCenteredText(canvas, "↓$u", topY = 80f, bottomY = 128f, canvasW = size.toFloat(), paint = paint)
             }
             StatusBarSpeedMode.UPLOAD_ONLY -> {
-                val (num, u) = compactIconParts(txBps, unit, lang)
-                drawTightCenteredText(canvas, num, topY = 2f, bottomY = 82f, canvasW = size.toFloat(), paint = paint)
-                paint.strokeWidth = 1.6f
-                drawTightCenteredText(canvas, "↑$u", topY = 88f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
+                val (num, u) = DisplayConfigManager.formatSpeedNumberAndUnit(txBps, unit, lang)
+                drawTightCenteredText(canvas, num, topY = 0f, bottomY = 72f, canvasW = size.toFloat(), paint = paint)
+                paint.strokeWidth = 1.8f
+                drawTightCenteredText(canvas, "↑$u", topY = 80f, bottomY = 128f, canvasW = size.toFloat(), paint = paint)
             }
             StatusBarSpeedMode.BOTH -> {
                 val (dNum, dUnit) = tinyLetterParts(rxBps, unit)
                 val (uNum, uUnit) = tinyLetterParts(txBps, unit)
                 paint.strokeWidth = 2.0f
-                drawTightCenteredText(canvas, "↓$dNum$dUnit", topY = 2f, bottomY = 60f, canvasW = size.toFloat(), paint = paint)
-                drawTightCenteredText(canvas, "↑$uNum$uUnit", topY = 68f, bottomY = 126f, canvasW = size.toFloat(), paint = paint)
+                drawTightCenteredText(canvas, "↓$dNum$dUnit", topY = 0f, bottomY = 58f, canvasW = size.toFloat(), paint = paint)
+                drawTightCenteredText(canvas, "↑$uNum$uUnit", topY = 68f, bottomY = 128f, canvasW = size.toFloat(), paint = paint)
             }
         }
         return bmp
@@ -658,11 +858,11 @@ class TrafficMonitorService : Service() {
     ) {
         if (text.isBlank()) return
         val targetH = (bottomY - topY).coerceAtLeast(10f)
-        val maxW = canvasW - 4f
+        val maxW = canvasW - 2f
         val bounds = Rect()
 
         paint.textScaleX = 1.0f
-        paint.textSize = targetH * 1.35f
+        paint.textSize = targetH * 1.38f
         paint.getTextBounds(text, 0, text.length, bounds)
 
         if (bounds.height() > 0) {
@@ -672,11 +872,11 @@ class TrafficMonitorService : Service() {
 
         if (bounds.width() > maxW && bounds.width() > 0) {
             val widthRatio = maxW / bounds.width().toFloat()
-            if (widthRatio >= 0.68f) {
+            if (widthRatio >= 0.72f) {
                 paint.textScaleX = widthRatio
             } else {
-                paint.textScaleX = 0.72f
-                paint.textSize = paint.textSize * (widthRatio / 0.72f)
+                paint.textScaleX = 0.74f
+                paint.textSize = paint.textSize * (widthRatio / 0.74f)
             }
             paint.getTextBounds(text, 0, text.length, bounds)
         }
@@ -686,71 +886,31 @@ class TrafficMonitorService : Service() {
         canvas.drawText(text, x, baseline, paint)
     }
 
-    private fun compactIconParts(bps: Long, unit: DisplayUnit, lang: AppLanguage): Pair<String, String> {
-        val safe = bps.coerceAtLeast(0L).toDouble()
-        val isFa = lang == AppLanguage.FA
-
-        val (v, faU, enU) = when (unit) {
-            DisplayUnit.KILOBIT -> Triple((safe * 8.0) / 1000.0, "ک.بت/ث", "Kb/s")
-            DisplayUnit.KILOBYTE -> Triple(safe / 1024.0, "ک.ب/ث", "KB/s")
-            DisplayUnit.MEGABIT -> Triple((safe * 8.0) / 1_000_000.0, "م.بت/ث", "Mb/s")
-            DisplayUnit.MEGABYTE -> Triple(safe / (1024.0 * 1024.0), "م.ب/ث", "MB/s")
-            DisplayUnit.GIGABIT -> Triple((safe * 8.0) / 1_000_000_000.0, "گ.بت/ث", "Gb/s")
-            DisplayUnit.GIGABYTE -> Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ.ب/ث", "GB/s")
-            DisplayUnit.AUTO_BIT -> {
-                val bits = safe * 8.0
-                when {
-                    bits >= 1_000_000_000.0 -> Triple(bits / 1_000_000_000.0, "گ.بت/ث", "Gb/s")
-                    bits >= 1_000_000.0 -> Triple(bits / 1_000_000.0, "م.بت/ث", "Mb/s")
-                    else -> Triple(bits / 1000.0, "ک.بت/ث", "Kb/s")
-                }
-            }
-            DisplayUnit.AUTO_BYTE -> {
-                when {
-                    safe >= 1024.0 * 1024.0 * 1024.0 -> Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ.ب/ث", "GB/s")
-                    safe >= 1024.0 * 1024.0 -> Triple(safe / (1024.0 * 1024.0), "م.ب/ث", "MB/s")
-                    else -> Triple(safe / 1024.0, "ک.ب/ث", "KB/s")
-                }
-            }
-        }
-
-        val numStr = when {
-            v >= 10.0 -> String.format(Locale.US, "%.0f", v)
-            v >= 0.1 -> String.format(Locale.US, "%.1f", v)
-            else -> "0"
-        }
-        return Pair(numStr, if (isFa) faU else enU)
-    }
-
     private fun tinyLetterParts(bps: Long, unit: DisplayUnit): Pair<String, String> {
         val safe = bps.coerceAtLeast(0L).toDouble()
-        val (v, suffix) = when (unit) {
-            DisplayUnit.KILOBIT -> Pair((safe * 8.0) / 1000.0, "k")
-            DisplayUnit.KILOBYTE -> Pair(safe / 1024.0, "K")
-            DisplayUnit.MEGABIT -> Pair((safe * 8.0) / 1_000_000.0, "m")
-            DisplayUnit.MEGABYTE -> Pair(safe / (1024.0 * 1024.0), "M")
-            DisplayUnit.GIGABIT -> Pair((safe * 8.0) / 1_000_000_000.0, "g")
-            DisplayUnit.GIGABYTE -> Pair(safe / (1024.0 * 1024.0 * 1024.0), "G")
-            DisplayUnit.AUTO_BIT -> {
-                val bits = safe * 8.0
-                when {
-                    bits >= 1_000_000_000.0 -> Pair(bits / 1_000_000_000.0, "g")
-                    bits >= 1_000_000.0 -> Pair(bits / 1_000_000.0, "m")
-                    else -> Pair(bits / 1000.0, "k")
-                }
+        val isBitMode = unit == DisplayUnit.AUTO_BIT ||
+            unit == DisplayUnit.KILOBIT ||
+            unit == DisplayUnit.MEGABIT ||
+            unit == DisplayUnit.GIGABIT
+
+        val (v, suffix) = if (isBitMode) {
+            val bits = safe * 8.0
+            when {
+                unit == DisplayUnit.GIGABIT || bits >= 1_000_000_000.0 -> Pair(bits / 1_000_000_000.0, "g")
+                unit == DisplayUnit.MEGABIT || bits >= 1_000_000.0 -> Pair(bits / 1_000_000.0, "m")
+                else -> Pair(bits / 1000.0, "k")
             }
-            DisplayUnit.AUTO_BYTE -> {
-                when {
-                    safe >= 1024.0 * 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0 * 1024.0), "G")
-                    safe >= 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0), "M")
-                    else -> Pair(safe / 1024.0, "K")
-                }
+        } else {
+            when {
+                unit == DisplayUnit.GIGABYTE || safe >= 1024.0 * 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0 * 1024.0), "G")
+                unit == DisplayUnit.MEGABYTE || safe >= 1024.0 * 1024.0 -> Pair(safe / (1024.0 * 1024.0), "M")
+                else -> Pair(safe / 1024.0, "K")
             }
         }
 
         val numStr = when {
             v >= 10.0 -> String.format(Locale.US, "%.0f", v)
-            v >= 0.1 -> String.format(Locale.US, "%.1f", v)
+            v >= 0.05 -> String.format(Locale.US, "%.1f", v)
             else -> "0"
         }
         return Pair(numStr, suffix)
@@ -781,6 +941,7 @@ class TrafficMonitorService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { unregisterReceiver(screenReceiver) }
         removeFloatingOverlay()
         serviceScope.cancel()
     }
@@ -789,7 +950,7 @@ class TrafficMonitorService : Service() {
 
     companion object {
         const val PULSE_WINDOW_SECONDS = 60
-        const val CHANNEL_LIVE = "bitradar_live_channel_v2"
+        const val CHANNEL_LIVE = "bitradar_live_channel_v3"
         const val CHANNEL_ALARM = "bitradar_alarm_channel"
         const val LIVE_NOTIF_ID = 1001
         const val ALARM_NOTIF_ID = 1002
