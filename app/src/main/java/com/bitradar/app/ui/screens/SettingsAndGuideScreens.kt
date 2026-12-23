@@ -65,6 +65,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     strings: AppStrings,
     lang: AppLanguage,
+    appVersionLabel: String,
     onLanguageChange: (AppLanguage) -> Unit,
     isDark: Boolean,
     onDarkChange: (Boolean) -> Unit,
@@ -78,8 +79,12 @@ fun SettingsScreen(
     onStatusBarModeChange: (StatusBarSpeedMode) -> Unit,
     statusBarColor: StatusBarColor,
     onStatusBarColorChange: (StatusBarColor) -> Unit,
+    liveNotification: Boolean,
+    onLiveNotificationChange: (Boolean) -> Unit,
     floatingOverlayEnabled: Boolean,
     onFloatingOverlayChange: (Boolean) -> Unit,
+    autoShiftNearCamera: Boolean,
+    onAutoShiftNearCameraChange: (Boolean) -> Unit,
     floatingSpeedSize: FloatingSpeedSize,
     onFloatingSpeedSizeChange: (FloatingSpeedSize) -> Unit,
     floatingRightX: Int,
@@ -95,18 +100,16 @@ fun SettingsScreen(
     onWidgetCoreScopeChange: (WidgetCoreScope) -> Unit,
     widgetShowManual: Boolean,
     onWidgetShowManualChange: (Boolean) -> Unit,
-    vpnSmartFilter: Boolean,
-    onVpnSmartFilterChange: (Boolean) -> Unit,
-    liveNotification: Boolean,
-    onLiveNotificationChange: (Boolean) -> Unit,
     alarmConfig: AlarmConfig,
     onAlarmConfigChange: (AlarmConfig) -> Unit,
+    hasRestrictedUnlocked: Boolean,
     hasUsagePerm: Boolean,
     hasLocationPerm: Boolean,
     hasPhonePerm: Boolean,
     hasNotifPerm: Boolean,
     hasBatteryExemption: Boolean,
     hasKeepAlive: Boolean,
+    onOpenRestrictedSettings: () -> Unit,
     onOpenUsage: () -> Unit,
     onRequestRuntimePerms: () -> Unit,
     onOpenNotif: () -> Unit,
@@ -127,7 +130,12 @@ fun SettingsScreen(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        GlassSectionTitle(title = strings.settingsTitle)
+        GlassSectionTitle(
+            title = strings.settingsTitle,
+            trailing = {
+                GlassBadge(text = appVersionLabel, color = p.primary)
+            }
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -140,7 +148,7 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f)
             )
             GlassButton(
-                text = if (isFa) "راه‌اندازی 3 دسترسی" else "3-Step Setup",
+                text = if (isFa) "راه‌اندازی دسترسی‌ها" else "Setup Wizard",
                 onClick = onOpenSetupWizard,
                 modifier = Modifier.weight(1f)
             )
@@ -227,7 +235,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3- نوار سرعت بالای صفحه، اهرم جابه جایی، اندازه فونت و رنگ
+        // 3- نوار سرعت بالای صفحه (یکپارچه شامل نوار سرعت زنده کنار ساعت و نمایشگر شناور رنگی)
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -235,6 +243,17 @@ fun SettingsScreen(
                     color = p.primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
+                )
+
+                SettingSwitchRow(
+                    title = if (isFa) "نوار سرعت زنده کنار ساعت (اعلان دائمی)" else "Live Speed in Status Bar (Notification)",
+                    subtitle = if (isFa) {
+                        "نمایش آنی سرعت با واحد (ک بایت / م بایت) کنار ساعت و ثبت پیوسته آمار در پس‌زمینه"
+                    } else {
+                        "Shows live speed next to clock and keeps background monitoring & widget active"
+                    },
+                    checked = liveNotification,
+                    onCheckedChange = onLiveNotificationChange
                 )
 
                 Text(
@@ -259,11 +278,11 @@ fun SettingsScreen(
                 }
 
                 SettingSwitchRow(
-                    title = if (isFa) "نوار سرعت شناور رنگی (کنار ساعت)" else "Floating Colored Speed Bar (Near Clock)",
+                    title = if (isFa) "نوار سرعت شناور رنگی (دوخطی کنار ساعت)" else "Floating Colored Speed Meter (Stacked)",
                     subtitle = if (isFa) {
-                        "در کنار ساعت ظاهر می‌شود و هم با انگشت و هم با اهرم‌های زیر جابه‌جا می‌شود"
+                        "عدد درشت بالا و واحد (ک بایت / م بایت) زیر آن؛ با انگشت یا اهرم‌های زیر جابه‌جا می‌شود"
                     } else {
-                        "Appears next to clock; move with finger or fine-tune with sliders below"
+                        "Large number above unit; drag with finger or fine-tune with sliders below"
                     },
                     checked = floatingOverlayEnabled,
                     onCheckedChange = { checked ->
@@ -285,6 +304,17 @@ fun SettingsScreen(
                 }
 
                 if (floatingOverlayEnabled && hasOverlayPerm) {
+                    SettingSwitchRow(
+                        title = if (isFa) "جابه‌جایی خودکار به سمت دوربین سلفی" else "Auto-Shift Away From Status Icons",
+                        subtitle = if (isFa) {
+                            "هنگام ظاهر شدن آیکون در نوار بالا، خودکار کمی به سمت دوربین کشیده می‌شود تا زیر آن نرود"
+                        } else {
+                            "Automatically shifts toward the camera cutout if another icon appears at its spot"
+                        },
+                        checked = autoShiftNearCamera,
+                        onCheckedChange = onAutoShiftNearCameraChange
+                    )
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -308,8 +338,8 @@ fun SettingsScreen(
                                 text = if (isFa) "کمی پایین‌تر از ساعت" else "Below Clock",
                                 selected = false,
                                 onClick = {
-                                    onFloatingRightXChange(160)
-                                    onFloatingTopYChange(88)
+                                    onFloatingRightXChange(165)
+                                    onFloatingTopYChange(86)
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -496,30 +526,7 @@ fun SettingsScreen(
             }
         }
 
-        // 5- موتور هوشمند فیلترشکن (صددرصد خودکار بدون نیاز به ضریب دستی) و اعلان زنده
-        GlassCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(strings.engineSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                SettingSwitchRow(
-                    title = strings.vpnFilterLabel,
-                    subtitle = if (isFa) {
-                        "تشخیص و حذف کاملاً خودکار ترافیک تکراری فیلترشکن بر اساس شمارنده فیزیکی هسته"
-                    } else {
-                        "Automatically detects and eliminates VPN double-counting via kernel physical counters"
-                    },
-                    checked = vpnSmartFilter,
-                    onCheckedChange = onVpnSmartFilterChange
-                )
-                SettingSwitchRow(
-                    title = strings.liveNotifLabel,
-                    subtitle = strings.liveNotifDesc,
-                    checked = liveNotification,
-                    onCheckedChange = onLiveNotificationChange
-                )
-            }
-        }
-
-        // 6- آلارم سقف مصرف اینترنت
+        // 5- آلارم سقف مصرف اینترنت
         GlassCard(accentColor = p.warning) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.alarmSection, color = p.warning, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -599,19 +606,25 @@ fun SettingsScreen(
             }
         }
 
-        // 7- مدیریت تمام دسترسی ها و جلوگیری از توقف در پس زمینه
+        // 6- مدیریت دسترسی ها (با اولویت اول: باز کردن قفل تنظیمات محدودشده اندروید)
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.permissionsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
+                PermissionRow(
+                    title = if (isFa) "قدم اول: باز کردن قفل «تنظیمات محدودشده» (اطلاعات برنامه)" else "Step 1: Unlock Restricted Settings (App Info)",
+                    granted = hasRestrictedUnlocked,
+                    strings = strings,
+                    onClick = onOpenRestrictedSettings
+                )
                 PermissionRow(strings.permUsage, hasUsagePerm, strings, onOpenUsage)
-                PermissionRow(strings.permBattery, hasBatteryExemption, strings, onOpenBattery)
                 PermissionRow(
                     title = if (isFa) "نمایش روی برنامه‌ها (نوار سرعت شناور رنگی)" else "Display Over Other Apps (Floating Speed Bar)",
                     granted = hasOverlayPerm,
                     strings = strings,
                     onClick = onOpenOverlayPerm
                 )
+                PermissionRow(strings.permBattery, hasBatteryExemption, strings, onOpenBattery)
                 PermissionRow(
                     title = if (isFa) "غیرفعال‌سازی توقف در زمان بیکاری" else "Disable Pause App When Unused",
                     granted = hasKeepAlive,
@@ -632,11 +645,19 @@ fun SettingsScreen(
         }
 
         GlassCard(accentColor = p.success) {
-            Text(
-                text = "🔒 ${strings.securityNote}",
-                color = p.textSecondary,
-                fontSize = 11.sp
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "🔒 ${strings.securityNote}",
+                    color = p.textSecondary,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = if (isFa) "نسخه فعلی بیت‌رادار: \u200E$appVersionLabel" else "BitRadar Version: $appVersionLabel",
+                    color = p.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -646,9 +667,11 @@ fun SettingsScreen(
 @Composable
 fun InitialSetupDialog(
     lang: AppLanguage,
+    hasRestrictedUnlocked: Boolean,
     hasUsagePerm: Boolean,
     hasBatteryExemption: Boolean,
     hasKeepAlive: Boolean,
+    onOpenRestrictedSettings: () -> Unit,
     onOpenUsage: () -> Unit,
     onOpenBattery: () -> Unit,
     onOpenKeepAlive: () -> Unit,
@@ -663,7 +686,7 @@ fun InitialSetupDialog(
         containerColor = p.bgMid,
         title = {
             Text(
-                text = if (isFa) "راه‌اندازی 3 دسترسی ضروری" else "Essential 3-Step Setup",
+                text = if (isFa) "راه‌اندازی قدم‌به‌قدم دسترسی‌ها" else "Step-by-Step Permission Setup",
                 color = p.textPrimary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 16.sp
@@ -676,25 +699,38 @@ fun InitialSetupDialog(
             ) {
                 Text(
                     text = if (isFa) {
-                        "برای اینکه بیت‌رادار آمار واقعی هسته اندروید را دقیق بخواند و در پس‌زمینه هرگز خاموش نشود، لطفاً این 3 مورد را فعال کنید:"
+                        "در اندروید ۱۳ به بالا، ابتدا باید در گام اول قفل «تنظیمات محدودشده» را باز کنید تا کلید دسترسی آمار هسته و نمایش شناور برای شما روشن شود:"
                     } else {
-                        "To read exact Android kernel traffic and keep monitoring alive in the background, please enable these 3 settings:"
+                        "On Android 13+, first unlock 'Restricted Settings' in App Info so Usage Access and Floating Overlay toggles can be enabled:"
                     },
                     color = p.textSecondary,
                     fontSize = 12.sp
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "1- دسترسی به آمار دیتای هسته و برنامه‌ها" else "1. Usage Data Access",
+                    stepTitle = if (isFa) "1- باز کردن قفل تنظیمات محدودشده (پیش‌نیاز)" else "1. Unlock Restricted Settings (First Step)",
+                    desc = if (isFa) {
+                        "وارد اطلاعات برنامه شوید ← به انتهای پایین (یا سه‌نقطه بالا) بروید و «اجازه به تنظیمات محدودشده» را فعال کنید؛ سپس برگردید و گام ۲ را بزنید"
+                    } else {
+                        "Open App Info -> scroll to bottom (or top 3-dots) -> tap 'Allow restricted settings', then return here"
+                    },
+                    done = hasRestrictedUnlocked,
+                    btnText = if (isFa) "باز کردن اطلاعات برنامه" else "Open App Info",
+                    doneText = if (isFa) "باز شد" else "Done",
+                    onClick = onOpenRestrictedSettings
+                )
+
+                SetupStepBox(
+                    stepTitle = if (isFa) "2- دسترسی به آمار دیتای هسته و برنامه‌ها" else "2. Usage Data Access",
                     desc = if (isFa) "برای خواندن مصرف واقعی وای‌فای، دیتا و تک‌تک برنامه‌ها" else "Required to query Android Core & per-app traffic",
                     done = hasUsagePerm,
-                    btnText = if (isFa) "فعال‌سازی" else "Enable",
+                    btnText = if (isFa) "فعال‌سازی آمار هسته" else "Enable Usage Access",
                     doneText = if (isFa) "فعال شد" else "Done",
                     onClick = onOpenUsage
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "2- خروج از بهینه‌سازی مصرف باتری" else "2. Ignore Battery Optimization",
+                    stepTitle = if (isFa) "3- خروج از بهینه‌سازی مصرف باتری" else "3. Ignore Battery Optimization",
                     desc = if (isFa) "گزینه بدون محدودیت را انتخاب کنید تا سرویس سرعت و شمارنده دستی بسته نشود" else "Select 'No restrictions' to prevent Android from killing monitoring",
                     done = hasBatteryExemption,
                     btnText = if (isFa) "تنظیم باتری" else "Allow",
@@ -703,7 +739,7 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "3- عدم توقف برنامه در زمان بیکاری" else "3. Disable Pause When Unused",
+                    stepTitle = if (isFa) "4- عدم توقف برنامه در زمان بیکاری" else "4. Disable Pause When Unused",
                     desc = if (isFa) "گزینه توقف فعالیت در زمان بیکاری را خاموش و شروع خودکار را روشن کنید" else "Disable 'Pause app activity if unused' & allow background auto-start",
                     done = hasKeepAlive,
                     btnText = if (isFa) "تنظیم بیکاری" else "Configure",
@@ -738,21 +774,21 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "1- تب هسته و شمارنده دستی با گراف 60 ثانیه‌ای" to "در هر دو بخش هسته و شمارنده دستی، گراف ضربانی 1 دقیقه‌ای با محور زمان (X)، مقیاس سرعت (Y) و نمایش دقیق عدد پیک روی قله دانلود (سبز) و آپلود (نارنجی) فعال است. آمار مصرف به‌صورت صعودی و مستقیم از شمارنده فیزیکی هسته بدون خطای فیلترشکن ثبت می‌شود.",
-            "2- فیلتر کاملاً خودکار فیلترشکن (V2RayNG)" to "بیت‌رادار بدون نیاز به هیچ تنظیم دستی، ترافیک تکراری تونل‌های مجازی را از روی کارت شبکه فیزیکی تفکیک و حذف می‌کند.",
-            "3- تب برنامه‌ها با رصد زنده" to "مصرف تک‌تک اپلیکیشن‌ها هر 2 ثانیه به‌روزرسانی می‌شود و برنامه‌هایی که در لحظه در حال مصرف اینترنت هستند با نشانگر سرعت لحظه‌ای نمایش داده می‌شوند.",
-            "4- تب تست سرعت با درجه آنالوگ و انتخاب واحد" to "دارای درجه آنالوگ مدرن، انتخاب مستقیم واحد تست (کیلوبایت، کیلوبیت، مگابایت، مگابیت)، پینگ و جیتر استاندارد RFC (حتی هنگام روشن بودن فیلترشکن)، انتخاب هوشمند نزدیک‌ترین سرور و نمایش کشور، شهر، ISP و فاصله بر حسب کیلومتر.",
-            "5- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "علاوه بر رادار صوتی وای‌فای و نمایش هم‌زمان دو سیم‌کارت، در تب «وای‌فای اطراف» می‌توانید نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری (WPA2/WPA3)، فاصله تقریبی و خلوت‌ترین کانال پیشنهادی برای مودم را ببینید.",
-            "6- نوار سرعت کنار ساعت، ویجت و حریم خصوصی" to "نوار سرعت رنگی کنار ساعت قابل جابه‌جایی با انگشت و اهرم‌های تنظیمات است. تمام آمارها صددرصد روی گوشی شما می‌مانند و هیچ داده‌ای به هیچ سروری ارسال نمی‌شود."
+            "1- تب هسته و شمارنده دستی با گراف 60 ثانیه‌ای" to "در هر دو بخش هسته و شمارنده دستی، گراف ضربانی 1 دقیقه‌ای با محور زمان (X)، مقیاس سرعت (Y) و نمایش دقیق عدد پیک روی قله دانلود (سبز) و آپلود (نارنجی) فعال است. فیلتر هوشمند فیلترشکن به صورت دائمی در هسته برنامه نهفته است.",
+            "2- نوار سرعت کنار ساعت، نمایشگر رنگی و بهینه‌سازی باتری" to "در آیکون کنار ساعت و نمایشگر شناور رنگی، عدد درشت در بالا و واحد دقیق (ک بایت، م بایت، ک بیت، م بیت) زیر آن نمایش داده می‌شود و بالای 1024 کیلوبایت بلافاصله به مگابایت تبدیل می‌گردد. هنگام خاموشی صفحه، سرویس به‌طور خودکار به حالت کم‌مصرف می‌رود.",
+            "3- تب برنامه‌ها با رصد زنده" to "مصرف تک‌تک اپلیکیشن‌ها به‌صورت زنده به‌روزرسانی می‌شود و برنامه‌های فعال در لحظه با سرعت لحظه‌ای مشخص می‌شوند.",
+            "4- تب تست سرعت با درجه آنالوگ و مکث 3 ثانیه‌ای پینگ" to "ابتدا پینگ و جیتر واقعی (حتی از داخل تونل فیلترشکن) را نمایش می‌دهد و پس از 3 ثانیه مکث برای مطالعه نتیجه، تست سرعت را با انتخاب واحد دلخواه (کیلوبایت، کیلوبیت، مگابایت، مگابیت) آغاز می‌کند.",
+            "5- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "امکان اسکن شبکه‌های وای‌فای اطراف (نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری و خلوت‌ترین کانال پیشنهادی) همراه با آنتن دو سیم‌کارت.",
+            "6- امنیت و حریم خصوصی" to "تمامی آمارها صددرصد روی گوشی شما می‌مانند و هیچ داده‌ای به هیچ سروری ارسال نمی‌شود."
         )
     } else {
         listOf(
-            "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart with X/Y axes and peak values directly over Download (green) and Upload (orange) crests, backed by monotonic physical kernel counters.",
-            "2. Fully Automatic VPN Deduplication" to "Automatically separates physical interface traffic from virtual VPN tunnels with zero manual tuning required.",
-            "3. Real-Time Per-App Usage" to "Refreshes per-app consumption every 2 seconds and highlights actively transferring apps with a live speed badge.",
-            "4. Modern Analog Speed Test & Geo Distance" to "Features a borderless modern analog gauge, instant unit switcher (KB/s, Kbps, MB/s, Mbps), RFC-compliant ping/jitter over direct or VPN links, smart nearest server selection, and ISP/country/distance readout.",
-            "5. Radar: Connected Wi-Fi, Nearby Wi-Fi Scanner & Dual-SIM" to "Inspect nearby Wi-Fi networks (SSID, BSSID, channel, width, Wi-Fi standard, WPA2/WPA3 protocol, distance, and least-crowded channel suggestion) plus Dual-SIM engineering metrics.",
-            "6. Clock-Side Speed Bar, Widget & Privacy" to "Position the colored speed bar via finger drag or sliders. 100% offline local storage with zero tracking."
+            "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart with X/Y axes and peak labels. Smart VPN deduplication runs automatically in the core engine.",
+            "2. Clock-Side Speed Bar, Stacked Floating Meter & Low Battery" to "Displays large numbers above clear units with instant KB-to-MB switching above 1024 KB, auto-shifts away from status bar icons, and automatically enters low-power mode when the screen turns off.",
+            "3. Real-Time Per-App Usage" to "Live per-app usage updates highlighting actively transferring apps.",
+            "4. Analog Speed Test with 3s Ping Pause" to "Measures RFC-compliant ping & jitter first, pauses 3 seconds for readability, then runs download/upload with selectable units and geo-distance.",
+            "5. Radar: Wi-Fi Sonar, Nearby Wi-Fi Scanner & Dual-SIM" to "Scans nearby Wi-Fi channels, security protocols, and standards alongside Dual-SIM metrics.",
+            "6. Privacy & Security" to "100% offline local storage with zero tracking."
         )
     }
 
