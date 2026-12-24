@@ -11,6 +11,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Verify v2.2 Files Are In Correct Folders
+        run: |
+          grep -q 'versionName = "2.2"' app/build.gradle.kts || (echo "ERROR: app/build.gradle.kts is NOT v2.2! Upload build.gradle.kts into the app/ folder." && exit 1)
+          grep -q 'IpLocationTopBar' app/src/main/java/com/bitradar/app/ui/screens/AppsAndSpeedScreens.kt || (echo "ERROR: AppsAndSpeedScreens.kt is NOT v2.2! Upload it into app/src/main/java/com/bitradar/app/ui/screens/" && exit 1)
+          grep -q 'statusBarSpeedEnabled' app/src/main/java/com/bitradar/app/data/DisplayConfig.kt || (echo "ERROR: DisplayConfig.kt is NOT v2.2! Upload it into app/src/main/java/com/bitradar/app/data/" && exit 1)
+          grep -q 'ACTION_FORCE_SHOW_STATUS_BAR' app/src/main/java/com/bitradar/app/service/TrafficMonitorService.kt || (echo "ERROR: TrafficMonitorService.kt is NOT v2.2! Upload it into app/src/main/java/com/bitradar/app/service/" && exit 1)
+          echo "All v2.2 files verified in exact folders!"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -35,10 +43,12 @@ jobs:
             -dname "CN=BitRadar, OU=Mobile, O=BitRadar, L=Tehran, C=IR"
 
       - name: Build Lightweight Release APK
-        run: gradle assembleRelease --no-daemon
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BitRadar-v2.2.apk
 
       - name: Upload BitRadar APK
         uses: actions/upload-artifact@v6
         with:
-          name: BitRadar-v2.1-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          name: BitRadar-v2.2-APK
+          path: app/build/outputs/apk/release/BitRadar-v2.2.apk
