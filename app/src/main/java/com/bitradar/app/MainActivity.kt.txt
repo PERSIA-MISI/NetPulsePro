@@ -106,10 +106,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            prefs.liveNotificationEnabled = true
+            displayConfig.pendingStatusBarEnable = false
+            displayConfig.statusBarSpeedEnabled = true
+            TrafficMonitorService.syncServiceLifecycle(this, forceStatusBarRefresh = true)
+        } else {
+            displayConfig.pendingStatusBarEnable = false
+            displayConfig.statusBarSpeedEnabled = false
+            TrafficMonitorService.syncServiceLifecycle(this)
         }
         resumeTick++
-        TrafficMonitorService.syncServiceLifecycle(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -122,15 +127,17 @@ class MainActivity : ComponentActivity() {
         speedEngine = SpeedTestEngine()
         radarEngine = SignalRadarEngine(this)
 
-        // همگام سازی هوشمند سرویس هنگام اجرا: اگر مجوز اعلان در اندروید 13+ داده شده یا نمایشگر شناور فعال است شروع می شود
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            prefs.liveNotificationEnabled &&
-            !PermissionHelper.hasNotificationPermission(this)
-        ) {
-            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            TrafficMonitorService.syncServiceLifecycle(this)
+        // در نصب تازه هر دو نمایشگر سرعت به صورت تمیز و هماهنگ خاموش هستند تا با یک لمس بدون نیاز به خاموش/روشن کردن فعال شوند
+        if (!displayConfig.v22DefaultsInitialized) {
+            displayConfig.v22DefaultsInitialized = true
+            displayConfig.statusBarSpeedEnabled = false
+            displayConfig.pendingStatusBarEnable = false
+            TrafficMonitorService.setFloatingOverlayEnabled(this, false)
+            TrafficMonitorService.setPendingOverlayEnable(this, false)
+            prefs.liveNotificationEnabled = false
         }
+
+        TrafficMonitorService.syncServiceLifecycle(this)
 
         setContent {
             BitRadarRootApp(
@@ -171,14 +178,21 @@ class MainActivity : ComponentActivity() {
         isAppForeground = true
         TrafficMonitorService.setUiObserving(true)
 
-        // اگر کاربر برای فعال کردن نمایشگر شناور به تنظیمات مجوز رفته بود و مجوز را داد، خودکار فعال شود
+        var forceStatusBar = false
+        // فعال سازی خودکار نمایشگر شناور بلافاصله پس از برگشت از صفحه مجوز
         if (TrafficMonitorService.isPendingOverlayEnable(this) && TrafficMonitorService.canDrawOverlays(this)) {
             TrafficMonitorService.setPendingOverlayEnable(this, false)
             TrafficMonitorService.setFloatingOverlayEnabled(this, true)
         }
+        // فعال سازی خودکار نوار کنار ساعت بلافاصله پس از برگشت از تنظیمات اعلان
+        if (displayConfig.pendingStatusBarEnable && PermissionHelper.hasNotificationPermission(this)) {
+            displayConfig.pendingStatusBarEnable = false
+            displayConfig.statusBarSpeedEnabled = true
+            forceStatusBar = true
+        }
 
         resumeTick++
-        TrafficMonitorService.syncServiceLifecycle(this)
+        TrafficMonitorService.syncServiceLifecycle(this, forceStatusBarRefresh = forceStatusBar)
         BitRadarWidgetProvider.requestUpdate(this)
     }
 
@@ -224,7 +238,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.1"
+            val vName = pInfo.versionName ?: "2.2"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -232,7 +246,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.1 (Build 11)")
+        }.getOrDefault("v2.2 (Build 12)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -240,7 +254,7 @@ private fun BitRadarRootApp(
     var themeStyle by remember { mutableStateOf(prefs.themeStyle) }
     var volumeUnit by remember { mutableStateOf(prefs.volumeUnit) }
     var speedUnit by remember { mutableStateOf(prefs.speedUnit) }
-    var liveNotif by remember { mutableStateOf(prefs.liveNotificationEnabled) }
+    var statusBarSpeedEnabled by remember { mutableStateOf(displayConfig.statusBarSpeedEnabled) }
     var alarmConfig by remember { mutableStateOf(prefs.alarmConfig) }
 
     var statusBarMode by remember { mutableStateOf(displayConfig.statusBarMode) }
@@ -254,7 +268,6 @@ private fun BitRadarRootApp(
     var widgetCoreScope by remember { mutableStateOf(displayConfig.widgetCoreScope) }
     var widgetShowManual by remember { mutableStateOf(displayConfig.widgetShowManual) }
 
-    // استفاده از rememberSaveable در کنار configChanges برای حفظ صددرصدی تب و وضعیت صفحه هنگام چرخش گوشی
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
 
@@ -289,7 +302,7 @@ private fun BitRadarRootApp(
         hasPhonePerm = PermissionHelper.hasPhoneStatePermission(context)
         hasNotifPerm = PermissionHelper.hasNotificationPermission(context)
         hasOverlayPerm = TrafficMonitorService.canDrawOverlays(context)
-        liveNotif = prefs.liveNotificationEnabled
+        statusBarSpeedEnabled = displayConfig.statusBarSpeedEnabled
         floatingOverlayEnabled = TrafficMonitorService.isFloatingOverlayEnabled(context)
         hasBatteryExemption = PermissionHelper.isIgnoringBatteryOptimizations(
             context,
@@ -301,19 +314,6 @@ private fun BitRadarRootApp(
             displayConfig.restrictedSettingsVisited
         floatingRightX = displayConfig.floatingRightX
         floatingTopY = displayConfig.floatingTopY
-    }
-
-    // نگهبان سرویس فقط وقتی یکی از دو نمایشگر روشن است و کاربر داخل برنامه قرار دارد
-    LaunchedEffect(liveNotif, floatingOverlayEnabled, hasOverlayPerm, isAppForeground, resumeTick) {
-        val serviceNeeded = liveNotif || (floatingOverlayEnabled && hasOverlayPerm)
-        if (!serviceNeeded || !isAppForeground) return@LaunchedEffect
-        while (isActive) {
-            delay(10_000L)
-            val ageMs = System.currentTimeMillis() - TrafficMonitorService.liveSnapshot.value.timestamp
-            if (ageMs > 9_500L) {
-                TrafficMonitorService.syncServiceLifecycle(context)
-            }
-        }
     }
 
     val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
@@ -602,14 +602,16 @@ private fun BitRadarRootApp(
                                 TrafficMonitorService.syncServiceLifecycle(context)
                                 BitRadarWidgetProvider.requestUpdate(context)
                             },
-                            liveNotification = liveNotif,
+                            liveNotification = statusBarSpeedEnabled,
                             onLiveNotificationChange = { enabled ->
-                                liveNotif = enabled
-                                prefs.liveNotificationEnabled = enabled
                                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
+                                    displayConfig.pendingStatusBarEnable = true
                                     onRequestNotifPermission()
                                 } else {
-                                    TrafficMonitorService.syncServiceLifecycle(context)
+                                    displayConfig.pendingStatusBarEnable = false
+                                    statusBarSpeedEnabled = enabled
+                                    displayConfig.statusBarSpeedEnabled = enabled
+                                    TrafficMonitorService.syncServiceLifecycle(context, forceStatusBarRefresh = enabled)
                                 }
                             },
                             floatingOverlayEnabled = floatingOverlayEnabled,
