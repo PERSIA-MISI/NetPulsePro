@@ -1,4 +1,4 @@
-// BitRadar v2.2
+// BitRadar v2.3
 package com.bitradar.app.ui.screens
 
 import androidx.compose.foundation.background
@@ -259,6 +259,19 @@ fun SettingsScreen(
                     onCheckedChange = onLiveNotificationChange
                 )
 
+                if (effectiveStatusBarOn) {
+                    Text(
+                        text = if (isFa) {
+                            "\u200Fنکته گوشی‌های شیائومی: اگر کنار ساعت به‌جای عدد سرعت سه نقطه (...) می‌بینید، در تنظیمات گوشی وارد «اعلان‌ها و مرکز کنترل ← نوار وضعیت ← تعداد آیکون‌های اعلان» شوید و روی ۳ آیکون قرار دهید."
+                        } else {
+                            "Xiaomi tip: If you see (...) next to the clock, go to Phone Settings -> Notifications & Control center -> Status bar -> Number of notification icons shown -> set to 3."
+                        },
+                        color = p.warning,
+                        fontSize = 10.5.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+
                 Text(
                     text = if (isFa) "حالت نمایش سرعت در بالای صفحه" else "Speed Display Mode",
                     color = p.textPrimary,
@@ -283,10 +296,10 @@ fun SettingsScreen(
                 SettingSwitchRow(
                     title = if (isFa) "نوار سرعت شناور رنگی (دوخطی قابل جابه‌جایی)" else "Floating Colored Speed Meter (Stacked)",
                     subtitle = if (isFa) {
-                        if (hasOverlayPerm) "مستقل از اعلان کنار ساعت؛ با انگشت یا اهرم‌های زیر جابه‌جا می‌شود"
+                        if (hasOverlayPerm) "کم‌مصرف و مستقل از اعلان کنار ساعت؛ با انگشت یا اهرم‌های زیر جابه‌جا می‌شود"
                         else "با روشن کردن این کلید، صفحه مجوز نمایش روی برنامه‌ها باز می‌شود و بلافاصله فعال می‌گردد"
                     } else {
-                        if (hasOverlayPerm) "Independent of status bar icon; drag or use sliders below"
+                        if (hasOverlayPerm) "Battery-friendly and independent of status bar icon; drag or use sliders below"
                         else "Tap to grant Display Over Apps permission and activate immediately"
                     },
                     checked = effectiveOverlayOn,
@@ -695,7 +708,7 @@ fun InitialSetupDialog(
             ) {
                 Text(
                     text = if (isFa) {
-                        "در اندروید ۱۳ به بالا، ابتدا باید در گام اول قفل «تنظیمات محدودشده» را باز کنید تا کلید دسترسی آمار هسته و نمایش شناور برای شما روشن شود:"
+                        "\u200Fدر اندروید ۱۳ به بالا، ابتدا باید در گام اول قفل «تنظیمات محدودشده» را باز کنید تا کلید دسترسی آمار هسته و نمایش شناور برای شما روشن شود:"
                     } else {
                         "On Android 13+, first unlock 'Restricted Settings' in App Info so Usage Access and Floating Overlay toggles can be enabled:"
                     },
@@ -704,9 +717,9 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "1- باز کردن قفل تنظیمات محدودشده (پیش‌نیاز)" else "1. Unlock Restricted Settings (First Step)",
+                    stepTitle = if (isFa) "\u200F۱- باز کردن قفل تنظیمات محدودشده (پیش‌نیاز)" else "1. Unlock Restricted Settings (First Step)",
                     desc = if (isFa) {
-                        "وارد اطلاعات برنامه شوید ← به انتهای پایین (یا سه‌نقطه بالا) بروید و «اجازه به تنظیمات محدودشده» را فعال کنید؛ سپس برگردید و گام ۲ را بزنید"
+                        "\u200Fوارد اطلاعات برنامه شوید ← به انتهای پایین (یا سه‌نقطه بالا) بروید و «اجازه به تنظیمات محدودشده» را فعال کنید؛ سپس برگردید و گام ۲ را بزنید"
                     } else {
                         "Open App Info -> scroll to bottom (or top 3-dots) -> tap 'Allow restricted settings', then return here"
                     },
@@ -717,8 +730,8 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "2- دسترسی به آمار دیتای هسته و برنامه‌ها" else "2. Usage Data Access",
-                    desc = if (isFa) "برای خواندن مصرف واقعی وای‌فای، دیتا و تک‌تک برنامه‌ها" else "Required to query Android Core & per-app traffic",
+                    stepTitle = if (isFa) "\u200F۲- دسترسی به آمار دیتای هسته و برنامه‌ها" else "2. Usage Data Access",
+                    desc = if (isFa) "\u200Fبرای خواندن مصرف واقعی وای‌فای، دیتا، شمارنده دستی و تک‌تک برنامه‌ها" else "Required to query Android Core, manual counter & per-app traffic",
                     done = hasUsagePerm,
                     btnText = if (isFa) "فعال‌سازی آمار هسته" else "Enable Usage Access",
                     doneText = if (isFa) "فعال شد" else "Done",
@@ -726,8 +739,8 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "3- خروج از بهینه‌سازی مصرف باتری" else "3. Ignore Battery Optimization",
-                    desc = if (isFa) "گزینه بدون محدودیت را انتخاب کنید تا سرویس سرعت و شمارنده دستی بسته نشود" else "Select 'No restrictions' to prevent Android from killing monitoring",
+                    stepTitle = if (isFa) "\u200F۳- خروج از بهینه‌سازی مصرف باتری" else "3. Ignore Battery Optimization",
+                    desc = if (isFa) "\u200Fگزینه بدون محدودیت را انتخاب کنید تا سیستم‌عامل نمایشگر سرعت را نبندد" else "Select 'No restrictions' to prevent Android from killing the speed meter",
                     done = hasBatteryExemption,
                     btnText = if (isFa) "تنظیم باتری" else "Allow",
                     doneText = if (isFa) "انجام شد" else "Done",
@@ -735,8 +748,8 @@ fun InitialSetupDialog(
                 )
 
                 SetupStepBox(
-                    stepTitle = if (isFa) "4- عدم توقف برنامه در زمان بیکاری" else "4. Disable Pause When Unused",
-                    desc = if (isFa) "گزینه توقف فعالیت در زمان بیکاری را خاموش و شروع خودکار را روشن کنید" else "Disable 'Pause app activity if unused' & allow background auto-start",
+                    stepTitle = if (isFa) "\u200F۴- عدم توقف برنامه در زمان بیکاری" else "4. Disable Pause When Unused",
+                    desc = if (isFa) "\u200Fگزینه توقف فعالیت در زمان بیکاری را خاموش و شروع خودکار را روشن کنید" else "Disable 'Pause app activity if unused' & allow background auto-start",
                     done = hasKeepAlive,
                     btnText = if (isFa) "تنظیم بیکاری" else "Configure",
                     doneText = if (isFa) "فعال است" else "Done",
@@ -770,17 +783,17 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "1- تب هسته و شمارنده دستی با گراف 60 ثانیه‌ای" to "در هر دو بخش هسته و شمارنده دستی، گراف ضربانی 1 دقیقه‌ای با محور زمان (X)، مقیاس سرعت (Y) و نمایش دقیق عدد پیک روی قله دانلود (سبز) و آپلود (نارنجی) فعال است. فیلتر هوشمند فیلترشکن به صورت دائمی در هسته برنامه نهفته است.",
-            "2- نوار سرعت کنار ساعت، نمایشگر رنگی و مصرف فوق‌بهینه باتری" to "هر دو نمایشگر کنار ساعت و شناور رنگی کاملاً مستقل کار می‌کنند. در زمان خاموشی صفحه، سرویس وارد خواب عمیق ۵ دقیقه‌ای می‌شود و هسته اندروید به صورت سخت‌افزاری مصرف را دقیق ثبت می‌کند تا مصرف باتری به حداقل برسد.",
-            "3- تب برنامه‌ها با رصد زنده" to "مصرف تک‌تک اپلیکیشن‌ها به‌صورت زنده به‌روزرسانی می‌شود و برنامه‌های فعال در لحظه با سرعت لحظه‌ای مشخص می‌شوند.",
-            "4- تب تست سرعت با نمایش آی‌پی و درجه رنگی آنالوگ" to "با دکمه بالای صفحه یا شروع تست، آی‌پی، کشور، شهر و پرچم نمایش داده می‌شود. هنگام تست دانلود درجه به رنگ سبز و هنگام تست آپلود به رنگ نارنجی (با عقربه مشکی) درمی‌آید.",
-            "5- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "امکان اسکن شبکه‌های وای‌فای اطراف (نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری و خلوت‌ترین کانال پیشنهادی) همراه با آنتن دو سیم‌کارت.",
-            "6- امنیت و حریم خصوصی" to "تمامی آمارها صددرصد روی گوشی شما می‌مانند و هیچ داده‌ای به هیچ سروری ارسال نمی‌شود."
+            "\u200F۱- تب هسته و شمارنده دستی با گراف ۶۰ ثانیه‌ای" to "\u200Fدر هر دو بخش هسته و شمارنده دستی، گراف ضربانی ۱ دقیقه‌ای با محور زمان و مقیاس سرعت فعال است. شمارنده دستی مستقیماً به شمارنده سخت‌افزاری هسته متصل است و حتی وقتی هر دو نوار سرعت بالای صفحه خاموش باشند، از ثانیه صفر و بدون خطای فیلترشکن کار می‌کند.",
+            "\u200F۲- مصرف فوق‌بهینه باتری (صفر بیدارباش در خاموشی صفحه)" to "\u200Fهنگام خاموشی صفحه، سرویس به‌طور کامل می‌خوابد و هیچ باری روی پردازنده و باتری ندارد؛ به محض روشن شدن صفحه، کل مصرف زمان خاموشی به‌دقت از هسته خوانده و ثبت می‌شود.",
+            "\u200F۳- تب برنامه‌ها با رصد زنده" to "\u200Fمصرف تک‌تک اپلیکیشن‌ها به‌صورت زنده به‌روزرسانی می‌شود و برنامه‌های فعال در لحظه با سرعت لحظه‌ای مشخص می‌شوند.",
+            "\u200F۴- تب تست سرعت با نمایش آی‌پی و درجه رنگی آنالوگ" to "\u200Fبا دکمه بالای صفحه یا شروع تست، آی‌پی، کشور، شهر و پرچم نمایش داده می‌شود. هنگام تست دانلود درجه به رنگ سبز و هنگام تست آپلود به رنگ نارنجی (با عقربه مشکی) درمی‌آید.",
+            "\u200F۵- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "\u200Fامکان اسکن شبکه‌های وای‌فای اطراف (نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری و خلوت‌ترین کانال پیشنهادی) همراه با آنتن دو سیم‌کارت.",
+            "\u200F۶- امنیت و حریم خصوصی" to "\u200Fتمامی آمارها صددرصد روی گوشی شما می‌مانند و هیچ داده‌ای به هیچ سروری ارسال نمی‌شود."
         )
     } else {
         listOf(
-            "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart with X/Y axes and peak labels. Smart VPN deduplication runs automatically in the core engine.",
-            "2. Independent Speed Meters & Ultra-Low Battery" to "Status bar icon and floating colored meter operate independently with 5-minute deep sleep when the screen is off.",
+            "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart. Manual Counter is backed directly by Android kernel counters so it works from second 0 even with both top speed meters turned off.",
+            "2. Zero-Wakeup Battery Optimization" to "When the screen turns off, the service suspends completely with 0% CPU wakeups and syncs exact kernel bytes the instant the screen turns back on.",
             "3. Real-Time Per-App Usage" to "Live per-app usage updates highlighting actively transferring apps.",
             "4. Speed Test with IP/Location/Flag & Dynamic Analog Dial" to "Tap the top IP button or Start Test to see your IP, country, city, and flag. The analog dial turns green for Download and orange for Upload with a crisp black needle.",
             "5. Radar: Wi-Fi Sonar, Nearby Wi-Fi Scanner & Dual-SIM" to "Scans nearby Wi-Fi channels, security protocols, and standards alongside Dual-SIM metrics.",
