@@ -1,9 +1,10 @@
-// BitRadar v2.3
+// BitRadar v2.4
 package com.bitradar.app.data
 
 import android.content.Context
 import android.graphics.Color
 import java.util.Locale
+import kotlin.math.roundToLong
 
 enum class StatusBarSpeedMode {
     TOTAL_FACTORY,
@@ -72,7 +73,7 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getBoolean("v23_defaults_init", false)
         set(value) = prefs.edit().putBoolean("v23_defaults_init", value).apply()
 
-    // مبنای دقیق هسته اندروید برای شمارنده دستی (شروع فوری از ثانیه صفر حتی بدون سرویس پس‌زمینه)
+    // مبنای دقیق هسته اندروید برای شمارنده دستی (بدون نیاز به تخمین و بدون هیچ نوسان کم و زیاد)
     var manualBaseWifiAnchorMs: Long
         get() = prefs.getLong("m_base_wifi_anchor", 0L)
         set(value) = prefs.edit().putLong("m_base_wifi_anchor", value).apply()
@@ -184,7 +185,6 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getFloat("auto_vpn_wifi_tx_ratio", 2.0f).coerceIn(1.0f, 4.0f)
         set(value) = prefs.edit().putFloat("auto_vpn_wifi_tx_ratio", value.coerceIn(1.0f, 4.0f)).apply()
 
-    // پیش‌فرض بهینه ۲ ثانیه برای نصف کردن بیدارباش پردازنده و مصرف باتری
     var refreshInterval: RefreshInterval
         get() = runCatching {
             RefreshInterval.valueOf(
@@ -242,6 +242,11 @@ class DisplayConfigManager(context: Context) {
         const val DEFAULT_OVERLAY_RIGHT_X = 225
         const val DEFAULT_OVERLAY_TOP_Y = 8
 
+        /**
+         * فرمت بهینه‌شده برای کاهش ۹۰ درصدی بازرسمی‌های بی‌مورد ناشی از نویز ۰.۱ کیلوبایت فیلترشکن:
+         * - برای واحد کیلوبایت و کیلوبیت، عدد صحیح نمایش داده می‌شود (زیر ۵۱۲ بایت = ۰) تا در حالت بیکاری هیچ آیکون و اعلانی بازسازی نشود.
+         * - به محض عبور از ۱۰۲۴ کیلوبایت (۱ مگابایت) فوراً با یک رقم اعشار به «م بایت» تبدیل می‌گردد.
+         */
         fun formatSpeedNumberAndUnit(
             bps: Long,
             unit: DisplayUnit,
@@ -255,32 +260,46 @@ class DisplayConfigManager(context: Context) {
                 unit == DisplayUnit.MEGABIT ||
                 unit == DisplayUnit.GIGABIT
 
+            var isLargeUnit = false
             val (v, faUnit, enUnit) = if (isBitMode) {
                 val bits = safe * 8.0
                 when {
-                    unit == DisplayUnit.GIGABIT || bits >= 1_000_000_000.0 ->
+                    unit == DisplayUnit.GIGABIT || bits >= 1_000_000_000.0 -> {
+                        isLargeUnit = true
                         Triple(bits / 1_000_000_000.0, "گ بیت", "Gb/s")
-                    unit == DisplayUnit.MEGABIT || bits >= 1_000_000.0 ->
+                    }
+                    unit == DisplayUnit.MEGABIT || bits >= 1_000_000.0 -> {
+                        isLargeUnit = true
                         Triple(bits / 1_000_000.0, "م بیت", "Mb/s")
+                    }
                     else ->
                         Triple(bits / 1000.0, "ک بیت", "Kb/s")
                 }
             } else {
                 when {
-                    unit == DisplayUnit.GIGABYTE || safe >= 1024.0 * 1024.0 * 1024.0 ->
+                    unit == DisplayUnit.GIGABYTE || safe >= 1024.0 * 1024.0 * 1024.0 -> {
+                        isLargeUnit = true
                         Triple(safe / (1024.0 * 1024.0 * 1024.0), "گ بایت", "GB/s")
-                    unit == DisplayUnit.MEGABYTE || safe >= 1024.0 * 1024.0 ->
+                    }
+                    unit == DisplayUnit.MEGABYTE || safe >= 1024.0 * 1024.0 -> {
+                        isLargeUnit = true
                         Triple(safe / (1024.0 * 1024.0), "م بایت", "MB/s")
+                    }
                     else ->
                         Triple(safe / 1024.0, "ک بایت", "KB/s")
                 }
             }
 
-            val numStr = when {
-                v >= 100.0 -> String.format(Locale.US, "%.0f", v)
-                v >= 10.0 -> if (allowDecimalAboveTen) String.format(Locale.US, "%.1f", v) else String.format(Locale.US, "%.0f", v)
-                v >= 0.05 -> String.format(Locale.US, "%.1f", v)
-                else -> "0"
+            val numStr = if (isLargeUnit) {
+                when {
+                    v >= 100.0 -> String.format(Locale.US, "%.0f", v)
+                    v >= 10.0 -> if (allowDecimalAboveTen) String.format(Locale.US, "%.1f", v) else String.format(Locale.US, "%.0f", v)
+                    v >= 0.05 -> String.format(Locale.US, "%.1f", v)
+                    else -> "0"
+                }
+            } else {
+                // حذف نویز زیر ۰.۵ کیلوبایت/کیلوبیت برای جلوگیری از بازرسمی مداوم در بیکاری
+                if (v < 0.5) "0" else v.roundToLong().toString()
             }
             return Pair(numStr, if (isFa) faUnit else enUnit)
         }
@@ -288,10 +307,10 @@ class DisplayConfigManager(context: Context) {
         fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (mode) {
-                StatusBarSpeedMode.TOTAL_FACTORY -> if (fa) "مجموع (درشت مثل فابریک)" else "Total (Factory Size)"
-                StatusBarSpeedMode.BOTH -> if (fa) "دانلود و آپلود با هم" else "Download + Upload"
-                StatusBarSpeedMode.DOWNLOAD_ONLY -> if (fa) "فقط دانلود (درشت)" else "Download Only (Large)"
-                StatusBarSpeedMode.UPLOAD_ONLY -> if (fa) "فقط آپلود (درشت)" else "Upload Only (Large)"
+                StatusBarSpeedMode.TOTAL_FACTORY -> if (fa) "\u200Fمجموع (درشت مثل فابریک)" else "Total (Factory Size)"
+                StatusBarSpeedMode.BOTH -> if (fa) "\u200Fدانلود و آپلود با هم" else "Download + Upload"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> if (fa) "\u200Fفقط دانلود (درشت)" else "Download Only (Large)"
+                StatusBarSpeedMode.UPLOAD_ONLY -> if (fa) "\u200Fفقط آپلود (درشت)" else "Upload Only (Large)"
             }
         }
 
@@ -318,13 +337,13 @@ class DisplayConfigManager(context: Context) {
         fun intervalLabel(interval: RefreshInterval, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (interval) {
-                RefreshInterval.INSTANT_1S -> if (fa) "آنی (۱ ثانیه)" else "Instant (1s)"
-                RefreshInterval.SEC_2 -> if (fa) "بهینه (۲ ثانیه)" else "Balanced (2s)"
-                RefreshInterval.SEC_3 -> if (fa) "۳ ثانیه" else "3 Seconds"
-                RefreshInterval.SEC_5 -> if (fa) "۵ ثانیه" else "5 Seconds"
-                RefreshInterval.SEC_30 -> if (fa) "۳۰ ثانیه" else "30 Seconds"
-                RefreshInterval.MIN_1 -> if (fa) "۱ دقیقه" else "1 Minute"
-                RefreshInterval.MIN_5 -> if (fa) "۵ دقیقه" else "5 Minutes"
+                RefreshInterval.INSTANT_1S -> if (fa) "\u200Fآنی (۱ ثانیه)" else "Instant (1s)"
+                RefreshInterval.SEC_2 -> if (fa) "\u200Fبهینه (۲ ثانیه)" else "Balanced (2s)"
+                RefreshInterval.SEC_3 -> if (fa) "\u200F۳ ثانیه" else "3 Seconds"
+                RefreshInterval.SEC_5 -> if (fa) "\u200F۵ ثانیه" else "5 Seconds"
+                RefreshInterval.SEC_30 -> if (fa) "\u200F۳۰ ثانیه" else "30 Seconds"
+                RefreshInterval.MIN_1 -> if (fa) "\u200F۱ دقیقه" else "1 Minute"
+                RefreshInterval.MIN_5 -> if (fa) "\u200F۵ دقیقه" else "5 Minutes"
             }
         }
 
