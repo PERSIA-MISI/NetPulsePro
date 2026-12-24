@@ -40,5 +40,5 @@ jobs:
       - name: Upload BitRadar APK
         uses: actions/upload-artifact@v5
         with:
-          name: BitRadar-v2.0-APK
+          name: BitRadar-v2.1-APK
           path: app/build/outputs/apk/release/app-release.apk
