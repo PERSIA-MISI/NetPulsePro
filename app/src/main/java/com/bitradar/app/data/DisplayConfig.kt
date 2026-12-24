@@ -1,3 +1,4 @@
+// BitRadar v2.3
 package com.bitradar.app.data
 
 import android.content.Context
@@ -27,6 +28,7 @@ enum class FloatingSpeedSize(val sp: Float) {
 
 enum class RefreshInterval(val seconds: Int) {
     INSTANT_1S(1),
+    SEC_2(2),
     SEC_3(3),
     SEC_5(5),
     SEC_30(30),
@@ -58,7 +60,6 @@ class DisplayConfigManager(context: Context) {
         }
     }
 
-    // پیش‌فرض در نصب تازه هر دو نمایشگر سرعت خاموش هستند تا بدون اختلال و با یک لمس بلافاصله فعال شوند
     var statusBarSpeedEnabled: Boolean
         get() = prefs.getBoolean("status_bar_speed_enabled", false)
         set(value) = prefs.edit().putBoolean("status_bar_speed_enabled", value).apply()
@@ -67,9 +68,70 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getBoolean("pending_status_bar_enable", false)
         set(value) = prefs.edit().putBoolean("pending_status_bar_enable", value).apply()
 
-    var v22DefaultsInitialized: Boolean
-        get() = prefs.getBoolean("v22_defaults_init", false)
-        set(value) = prefs.edit().putBoolean("v22_defaults_init", value).apply()
+    var v23DefaultsInitialized: Boolean
+        get() = prefs.getBoolean("v23_defaults_init", false)
+        set(value) = prefs.edit().putBoolean("v23_defaults_init", value).apply()
+
+    // مبنای دقیق هسته اندروید برای شمارنده دستی (شروع فوری از ثانیه صفر حتی بدون سرویس پس‌زمینه)
+    var manualBaseWifiAnchorMs: Long
+        get() = prefs.getLong("m_base_wifi_anchor", 0L)
+        set(value) = prefs.edit().putLong("m_base_wifi_anchor", value).apply()
+
+    var manualBaseWifiRx: Long
+        get() = prefs.getLong("m_base_wifi_rx", 0L)
+        set(value) = prefs.edit().putLong("m_base_wifi_rx", value).apply()
+
+    var manualBaseWifiTx: Long
+        get() = prefs.getLong("m_base_wifi_tx", 0L)
+        set(value) = prefs.edit().putLong("m_base_wifi_tx", value).apply()
+
+    var manualCarryWifiRx: Long
+        get() = prefs.getLong("m_carry_wifi_rx", 0L)
+        set(value) = prefs.edit().putLong("m_carry_wifi_rx", value).apply()
+
+    var manualCarryWifiTx: Long
+        get() = prefs.getLong("m_carry_wifi_tx", 0L)
+        set(value) = prefs.edit().putLong("m_carry_wifi_tx", value).apply()
+
+    var manualBaseMobAnchorMs: Long
+        get() = prefs.getLong("m_base_mob_anchor", 0L)
+        set(value) = prefs.edit().putLong("m_base_mob_anchor", value).apply()
+
+    var manualBaseMobRx: Long
+        get() = prefs.getLong("m_base_mob_rx", 0L)
+        set(value) = prefs.edit().putLong("m_base_mob_rx", value).apply()
+
+    var manualBaseMobTx: Long
+        get() = prefs.getLong("m_base_mob_tx", 0L)
+        set(value) = prefs.edit().putLong("m_base_mob_tx", value).apply()
+
+    var manualCarryMobRx: Long
+        get() = prefs.getLong("m_carry_mob_rx", 0L)
+        set(value) = prefs.edit().putLong("m_carry_mob_rx", value).apply()
+
+    var manualCarryMobTx: Long
+        get() = prefs.getLong("m_carry_mob_tx", 0L)
+        set(value) = prefs.edit().putLong("m_carry_mob_tx", value).apply()
+
+    fun saveManualWifiBaseline(anchorMs: Long, rx: Long, tx: Long, carryRx: Long = 0L, carryTx: Long = 0L) {
+        prefs.edit()
+            .putLong("m_base_wifi_anchor", anchorMs)
+            .putLong("m_base_wifi_rx", rx.coerceAtLeast(0L))
+            .putLong("m_base_wifi_tx", tx.coerceAtLeast(0L))
+            .putLong("m_carry_wifi_rx", carryRx.coerceAtLeast(0L))
+            .putLong("m_carry_wifi_tx", carryTx.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun saveManualMobBaseline(anchorMs: Long, rx: Long, tx: Long, carryRx: Long = 0L, carryTx: Long = 0L) {
+        prefs.edit()
+            .putLong("m_base_mob_anchor", anchorMs)
+            .putLong("m_base_mob_rx", rx.coerceAtLeast(0L))
+            .putLong("m_base_mob_tx", tx.coerceAtLeast(0L))
+            .putLong("m_carry_mob_rx", carryRx.coerceAtLeast(0L))
+            .putLong("m_carry_mob_tx", carryTx.coerceAtLeast(0L))
+            .apply()
+    }
 
     var statusBarMode: StatusBarSpeedMode
         get() = runCatching {
@@ -122,12 +184,13 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getFloat("auto_vpn_wifi_tx_ratio", 2.0f).coerceIn(1.0f, 4.0f)
         set(value) = prefs.edit().putFloat("auto_vpn_wifi_tx_ratio", value.coerceIn(1.0f, 4.0f)).apply()
 
+    // پیش‌فرض بهینه ۲ ثانیه برای نصف کردن بیدارباش پردازنده و مصرف باتری
     var refreshInterval: RefreshInterval
         get() = runCatching {
             RefreshInterval.valueOf(
-                prefs.getString("refresh_int", RefreshInterval.INSTANT_1S.name) ?: RefreshInterval.INSTANT_1S.name
+                prefs.getString("refresh_int", RefreshInterval.SEC_2.name) ?: RefreshInterval.SEC_2.name
             )
-        }.getOrDefault(RefreshInterval.INSTANT_1S)
+        }.getOrDefault(RefreshInterval.SEC_2)
         set(value) = prefs.edit().putString("refresh_int", value.name).apply()
 
     var widgetCoreScope: WidgetCoreScope
@@ -255,12 +318,13 @@ class DisplayConfigManager(context: Context) {
         fun intervalLabel(interval: RefreshInterval, lang: AppLanguage): String {
             val fa = lang == AppLanguage.FA
             return when (interval) {
-                RefreshInterval.INSTANT_1S -> if (fa) "آنی (1 ثانیه)" else "Instant (1s)"
-                RefreshInterval.SEC_3 -> if (fa) "3 ثانیه" else "3 Seconds"
-                RefreshInterval.SEC_5 -> if (fa) "5 ثانیه" else "5 Seconds"
-                RefreshInterval.SEC_30 -> if (fa) "30 ثانیه" else "30 Seconds"
-                RefreshInterval.MIN_1 -> if (fa) "1 دقیقه" else "1 Minute"
-                RefreshInterval.MIN_5 -> if (fa) "5 دقیقه" else "5 Minutes"
+                RefreshInterval.INSTANT_1S -> if (fa) "آنی (۱ ثانیه)" else "Instant (1s)"
+                RefreshInterval.SEC_2 -> if (fa) "بهینه (۲ ثانیه)" else "Balanced (2s)"
+                RefreshInterval.SEC_3 -> if (fa) "۳ ثانیه" else "3 Seconds"
+                RefreshInterval.SEC_5 -> if (fa) "۵ ثانیه" else "5 Seconds"
+                RefreshInterval.SEC_30 -> if (fa) "۳۰ ثانیه" else "30 Seconds"
+                RefreshInterval.MIN_1 -> if (fa) "۱ دقیقه" else "1 Minute"
+                RefreshInterval.MIN_5 -> if (fa) "۵ دقیقه" else "5 Minutes"
             }
         }
 
