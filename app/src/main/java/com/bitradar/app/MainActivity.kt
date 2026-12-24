@@ -1,4 +1,4 @@
-// BitRadar v2.3
+// BitRadar v2.4
 package com.bitradar.app
 
 import android.Manifest
@@ -93,7 +93,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var db: TrafficDatabase
     private lateinit var coreEngine: CoreTrafficEngine
     private lateinit var speedEngine: SpeedTestEngine
-    private lateinit var radarEngine: SignalRadarEngine
+
+    // ساخت تنبل موتور رادار: تا زمانی که کاربر وارد تب رادار نشود، حتی ساخته هم نمی‌شود (صفر مصرف حافظه و باتری)
+    private var lazyRadarEngine: SignalRadarEngine? = null
+
+    private fun obtainRadarEngine(): SignalRadarEngine {
+        return lazyRadarEngine ?: SignalRadarEngine(this).also { lazyRadarEngine = it }
+    }
+
+    private fun releaseRadarEngine() {
+        lazyRadarEngine = null
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var resumeTick by mutableIntStateOf(0)
@@ -123,7 +133,6 @@ class MainActivity : ComponentActivity() {
         db = TrafficDatabase(this)
         coreEngine = CoreTrafficEngine(this, db, prefs)
         speedEngine = SpeedTestEngine()
-        radarEngine = SignalRadarEngine(this)
 
         if (!displayConfig.v23DefaultsInitialized) {
             displayConfig.v23DefaultsInitialized = true
@@ -138,7 +147,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // ثبت فوری مبنای هسته برای شمارنده دستی تا از ثانیه صفر آماده اندازه‌گیری باشد
         coreEngine.ensureManualKernelBaseline()
         TrafficMonitorService.syncServiceLifecycle(this)
 
@@ -150,7 +158,8 @@ class MainActivity : ComponentActivity() {
                 displayConfig = displayConfig,
                 coreEngine = coreEngine,
                 speedEngine = speedEngine,
-                radarEngine = radarEngine,
+                obtainRadarEngine = { obtainRadarEngine() },
+                releaseRadarEngine = { releaseRadarEngine() },
                 onRequestRuntimePerms = { requestAllRuntimePermissions() },
                 onRequestNotifPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -173,6 +182,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         isAppForeground = false
         TrafficMonitorService.setUiObserving(false)
+        // با خروج از برنامه یا خاموش شدن صفحه، موتور رادار کاملاً آزاد شده و به خواب می‌رود
+        releaseRadarEngine()
     }
 
     override fun onResume() {
@@ -181,7 +192,6 @@ class MainActivity : ComponentActivity() {
         TrafficMonitorService.setUiObserving(true)
         syncPendingPermissionsAndService()
 
-        // بررسی مجدد با تاخیر ۴۰۰ میلی‌ثانیه برای رفع باگ کش تاخیری اندروید/شیائومی پس از برگشت از صفحه مجوزها
         mainHandler.postDelayed({
             if (!isFinishing && !isDestroyed) {
                 syncPendingPermissionsAndService()
@@ -237,7 +247,8 @@ private fun BitRadarRootApp(
     displayConfig: DisplayConfigManager,
     coreEngine: CoreTrafficEngine,
     speedEngine: SpeedTestEngine,
-    radarEngine: SignalRadarEngine,
+    obtainRadarEngine: () -> SignalRadarEngine,
+    releaseRadarEngine: () -> Unit,
     onRequestRuntimePerms: () -> Unit,
     onRequestNotifPermission: () -> Unit
 ) {
@@ -247,7 +258,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.3"
+            val vName = pInfo.versionName ?: "2.4"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -255,7 +266,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.3 (Build 13)")
+        }.getOrDefault("v2.4 (Build 14)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -279,6 +290,13 @@ private fun BitRadarRootApp(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
+
+    // خواب کامل بخش رادار هر زمان کاربر خارج از تب رادار باشد یا برنامه به پس‌زمینه برود
+    LaunchedEffect(selectedTab, isAppForeground) {
+        if (selectedTab != 4 || !isAppForeground) {
+            releaseRadarEngine()
+        }
+    }
 
     var hasUsagePerm by remember { mutableStateOf(PermissionHelper.hasUsageStatsPermission(context)) }
     var hasLocationPerm by remember { mutableStateOf(PermissionHelper.hasLocationPermission(context)) }
@@ -349,7 +367,6 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    // اگر سرویس پس‌زمینه خاموش است (هر دو نمایشگر سرعت خاموش‌اند)، فقط هنگام حضور در تب هسته/شمارنده گراف زنده را تغذیه کن
     LaunchedEffect(isAppForeground, selectedTab, statusBarSpeedEnabled, floatingOverlayEnabled) {
         if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
         delay(300L)
@@ -377,7 +394,6 @@ private fun BitRadarRootApp(
         }
     }
 
-    // بارگذاری نمودار میله‌ای سنگین فقط یک بار هنگام ورود به تب هسته یا تغییر بازه (بدون فشار مداوم روی باتری)
     LaunchedEffect(isAppForeground, selectedTab, coreRange, resumeTick, manualRefreshCounter) {
         if (!isAppForeground || selectedTab != 0) return@LaunchedEffect
         val pts = withContext(Dispatchers.IO) {
@@ -386,7 +402,6 @@ private fun BitRadarRootApp(
         chartPoints = pts
     }
 
-    // به‌روزرسانی آمار عددی هسته و شمارنده دستی هر ۴ ثانیه فقط در تب فعال (حفظ باتری)
     LaunchedEffect(isAppForeground, selectedTab, coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
         if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
         while (isActive) {
@@ -573,14 +588,18 @@ private fun BitRadarRootApp(
                             }
                         )
 
-                        4 -> RadarScreen(
-                            strings = strings,
-                            lang = language,
-                            radarEngine = radarEngine,
-                            hasLocationPermission = hasLocationPerm,
-                            hasPhonePermission = hasPhonePerm,
-                            onRequestPermissions = onRequestRuntimePerms
-                        )
+                        // بخش رادار فقط وقتی کاربر داخل تب رادار و در پیش‌زمینه باشد فعال است؛ با خروج از تب یا بستن صفحه فوراً به خواب کامل می‌رود
+                        4 -> if (isAppForeground) {
+                            val activeRadarEngine = remember { obtainRadarEngine() }
+                            RadarScreen(
+                                strings = strings,
+                                lang = language,
+                                radarEngine = activeRadarEngine,
+                                hasLocationPermission = hasLocationPerm,
+                                hasPhonePermission = hasPhonePerm,
+                                onRequestPermissions = onRequestRuntimePerms
+                            )
+                        }
 
                         5 -> SettingsScreen(
                             strings = strings,
