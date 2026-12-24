@@ -1,4 +1,4 @@
-// BitRadar v2.2
+// BitRadar v2.3
 package com.bitradar.app.core
 
 import android.app.usage.NetworkStats
@@ -68,6 +68,12 @@ object LiveTrafficBridge {
     private var manualMobRx: Long = 0L
     private var manualMobTx: Long = 0L
 
+    // آخرین مقادیر دیده‌شده از هسته برای جلوگیری کامل از دوبارشماری بین پیش‌نمایش و هسته
+    private var lastManualKernelWifiRx: Long = -1L
+    private var lastManualKernelWifiTx: Long = -1L
+    private var lastManualKernelMobRx: Long = -1L
+    private var lastManualKernelMobTx: Long = -1L
+
     private val rangeAnchorMap = mutableMapOf<TimeRange, Long>()
     private val rangeHighWater = mutableMapOf<TimeRange, CombinedTraffic>()
 
@@ -108,6 +114,34 @@ object LiveTrafficBridge {
         }
     }
 
+    /**
+     * همگام‌سازی لحظه‌ای پیش‌نمایش شمارنده دستی با عدد واقعی هسته تا هرگز دوبارشماری یا پرش رخ ندهد
+     */
+    fun reconcileManualKernel(wifiSinceReset: TrafficBytes?, mobSinceReset: TrafficBytes?) {
+        synchronized(lock) {
+            if (wifiSinceReset != null) {
+                if (lastManualKernelWifiRx >= 0L) {
+                    val dRx = (wifiSinceReset.rxBytes - lastManualKernelWifiRx).coerceAtLeast(0L)
+                    val dTx = (wifiSinceReset.txBytes - lastManualKernelWifiTx).coerceAtLeast(0L)
+                    if (dRx > 0L) manualWifiRx = (manualWifiRx - dRx).coerceAtLeast(0L)
+                    if (dTx > 0L) manualWifiTx = (manualWifiTx - dTx).coerceAtLeast(0L)
+                }
+                lastManualKernelWifiRx = wifiSinceReset.rxBytes
+                lastManualKernelWifiTx = wifiSinceReset.txBytes
+            }
+            if (mobSinceReset != null) {
+                if (lastManualKernelMobRx >= 0L) {
+                    val dRx = (mobSinceReset.rxBytes - lastManualKernelMobRx).coerceAtLeast(0L)
+                    val dTx = (mobSinceReset.txBytes - lastManualKernelMobTx).coerceAtLeast(0L)
+                    if (dRx > 0L) manualMobRx = (manualMobRx - dRx).coerceAtLeast(0L)
+                    if (dTx > 0L) manualMobTx = (manualMobTx - dTx).coerceAtLeast(0L)
+                }
+                lastManualKernelMobRx = mobSinceReset.rxBytes
+                lastManualKernelMobTx = mobSinceReset.txBytes
+            }
+        }
+    }
+
     fun resetManualPreview(filter: NetworkFilter) {
         synchronized(lock) {
             when (filter) {
@@ -116,14 +150,22 @@ object LiveTrafficBridge {
                     manualWifiTx = 0L
                     manualMobRx = 0L
                     manualMobTx = 0L
+                    lastManualKernelWifiRx = 0L
+                    lastManualKernelWifiTx = 0L
+                    lastManualKernelMobRx = 0L
+                    lastManualKernelMobTx = 0L
                 }
                 NetworkFilter.WIFI -> {
                     manualWifiRx = 0L
                     manualWifiTx = 0L
+                    lastManualKernelWifiRx = 0L
+                    lastManualKernelWifiTx = 0L
                 }
                 NetworkFilter.MOBILE -> {
                     manualMobRx = 0L
                     manualMobTx = 0L
+                    lastManualKernelMobRx = 0L
+                    lastManualKernelMobTx = 0L
                 }
             }
         }
@@ -273,7 +315,7 @@ class CoreTrafficEngine(
             return
         }
         val now = System.currentTimeMillis()
-        val ttl = if (networkCallbackRegistered) 15_000L else 4_000L
+        val ttl = if (networkCallbackRegistered) 20_000L else 5_000L
         if (now - lastNetStateTime >= ttl) {
             refreshNetworkStateNow()
         }
@@ -307,6 +349,55 @@ class CoreTrafficEngine(
         cachedVpnUids = uids
         lastVpnScanTime = now
         return uids
+    }
+
+    /**
+     * ثبت اولیه مبنای سخت‌افزاری شمارنده دستی از هسته اندروید:
+     * باعث می‌شود شمارنده دستی از ثانیه صفر پس از نصب یا ریست فوراً و بدون نیاز به سرویس پس‌زمینه کار کند.
+     */
+    fun ensureManualKernelBaseline(nowMs: Long = System.currentTimeMillis()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
+            return
+        }
+        val anchor = TrafficDatabase.alignToLocalMidnight(nowMs) - 1L * 24L * 3600L * 1000L
+        val needWifi = displayConfig.manualBaseWifiAnchorMs <= 0L
+        val needMob = displayConfig.manualBaseMobAnchorMs <= 0L
+        if (!needWifi && !needMob) return
+
+        val stats = queryOsDeviceStats(anchor, nowMs + 4L * 3600L * 1000L)
+        if (needWifi) {
+            displayConfig.saveManualWifiBaseline(anchor, stats.wifi.rxBytes, stats.wifi.txBytes, 0L, 0L)
+            LiveTrafficBridge.resetManualPreview(NetworkFilter.WIFI)
+        }
+        if (needMob) {
+            displayConfig.saveManualMobBaseline(anchor, stats.mobile.rxBytes, stats.mobile.txBytes, 0L, 0L)
+            LiveTrafficBridge.resetManualPreview(NetworkFilter.MOBILE)
+        }
+    }
+
+    fun resetManualCounter(filter: NetworkFilter, nowMs: Long = System.currentTimeMillis()) {
+        db.resetManual(filter)
+        LiveTrafficBridge.resetManualPreview(filter)
+
+        when (filter) {
+            NetworkFilter.ALL -> {
+                prefs.manualResetWifiAt = nowMs
+                prefs.manualResetMobileAt = nowMs
+            }
+            NetworkFilter.WIFI -> prefs.manualResetWifiAt = nowMs
+            NetworkFilter.MOBILE -> prefs.manualResetMobileAt = nowMs
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && PermissionHelper.hasUsageStatsPermission(context)) {
+            val anchor = TrafficDatabase.alignToLocalMidnight(nowMs) - 1L * 24L * 3600L * 1000L
+            val stats = queryOsDeviceStats(anchor, nowMs + 4L * 3600L * 1000L)
+            if (filter == NetworkFilter.ALL || filter == NetworkFilter.WIFI) {
+                displayConfig.saveManualWifiBaseline(anchor, stats.wifi.rxBytes, stats.wifi.txBytes, 0L, 0L)
+            }
+            if (filter == NetworkFilter.ALL || filter == NetworkFilter.MOBILE) {
+                displayConfig.saveManualMobBaseline(anchor, stats.mobile.rxBytes, stats.mobile.txBytes, 0L, 0L)
+            }
+        }
     }
 
     fun readKernelCumulativeSnapshot(nowMs: Long = System.currentTimeMillis()): KernelCumulativeSnapshot? {
@@ -591,8 +682,58 @@ class CoreTrafficEngine(
         )
     }
 
+    private fun queryManualSinceResetFromKernel(now: Long): CombinedTraffic? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
+            return null
+        }
+        ensureManualKernelBaseline(now)
+        val futureEnd = now + 4L * 3600L * 1000L
+
+        val wAnchor = displayConfig.manualBaseWifiAnchorMs
+        val mAnchor = displayConfig.manualBaseMobAnchorMs
+        if (wAnchor <= 0L || mAnchor <= 0L) return null
+
+        val wifiNow = querySingleNetworkDeviceStats(ConnectivityManager.TYPE_WIFI, wAnchor, futureEnd)
+        val mobNow = querySingleNetworkDeviceStats(ConnectivityManager.TYPE_MOBILE, mAnchor, futureEnd)
+
+        val wifiSince = TrafficBytes(
+            rxBytes = displayConfig.manualCarryWifiRx + (wifiNow.rxBytes - displayConfig.manualBaseWifiRx).coerceAtLeast(0L),
+            txBytes = displayConfig.manualCarryWifiTx + (wifiNow.txBytes - displayConfig.manualBaseWifiTx).coerceAtLeast(0L)
+        )
+        val mobSince = TrafficBytes(
+            rxBytes = displayConfig.manualCarryMobRx + (mobNow.rxBytes - displayConfig.manualBaseMobRx).coerceAtLeast(0L),
+            txBytes = displayConfig.manualCarryMobTx + (mobNow.txBytes - displayConfig.manualBaseMobTx).coerceAtLeast(0L)
+        )
+
+        // اگر لنگر بیش از ۲۵ روز قدیمی شده، مقدار را ذخیره و لنگر را تازه کن تا داده‌های قدیم هسته حذف نشوند
+        val maxAnchorAgeMs = 25L * 24L * 3600L * 1000L
+        if (now - wAnchor > maxAnchorAgeMs) {
+            val freshAnchor = TrafficDatabase.alignToLocalMidnight(now) - 1L * 24L * 3600L * 1000L
+            val freshWifi = querySingleNetworkDeviceStats(ConnectivityManager.TYPE_WIFI, freshAnchor, futureEnd)
+            displayConfig.saveManualWifiBaseline(freshAnchor, freshWifi.rxBytes, freshWifi.txBytes, wifiSince.rxBytes, wifiSince.txBytes)
+        }
+        if (now - mAnchor > maxAnchorAgeMs) {
+            val freshAnchor = TrafficDatabase.alignToLocalMidnight(now) - 1L * 24L * 3600L * 1000L
+            val freshMob = querySingleNetworkDeviceStats(ConnectivityManager.TYPE_MOBILE, freshAnchor, futureEnd)
+            displayConfig.saveManualMobBaseline(freshAnchor, freshMob.rxBytes, freshMob.txBytes, mobSince.rxBytes, mobSince.txBytes)
+        }
+
+        LiveTrafficBridge.reconcileManualKernel(wifiSince, mobSince)
+        val preview = LiveTrafficBridge.getManualPreview()
+        return CombinedTraffic(
+            wifi = TrafficBytes(wifiSince.rxBytes + preview.wifi.rxBytes, wifiSince.txBytes + preview.wifi.txBytes),
+            mobile = TrafficBytes(mobSince.rxBytes + preview.mobile.rxBytes, mobSince.txBytes + preview.mobile.txBytes)
+        )
+    }
+
     fun queryManualUsage(period: ManualPeriod): CombinedTraffic {
         val now = System.currentTimeMillis()
+        val kernelSinceReset = queryManualSinceResetFromKernel(now)
+
+        if (period == ManualPeriod.SINCE_RESET && kernelSinceReset != null) {
+            return kernelSinceReset
+        }
+
         val windowStart = when (period) {
             ManualPeriod.SINCE_RESET -> 0L
             ManualPeriod.ONE_HOUR -> TrafficDatabase.alignToHour(now)
@@ -609,16 +750,34 @@ class CoreTrafficEngine(
                 add(Calendar.DAY_OF_YEAR, -29)
             }.timeInMillis
         }
-        val wifiStart = maxOf(windowStart, prefs.manualResetWifiAt)
-        val mobileStart = maxOf(windowStart, prefs.manualResetMobileAt)
+
+        // تراز کردن زمان شروع به ابتدای ساعت تا سطل ساعت جاری هرگز حذف نشود
+        val alignedResetWifi = TrafficDatabase.alignToHour(prefs.manualResetWifiAt)
+        val alignedResetMob = TrafficDatabase.alignToHour(prefs.manualResetMobileAt)
+        val wifiStart = maxOf(windowStart, alignedResetWifi)
+        val mobileStart = maxOf(windowStart, alignedResetMob)
         val wifiPart = db.queryRange("manual_hourly", wifiStart, now).wifi
         val mobilePart = db.queryRange("manual_hourly", mobileStart, now).mobile
         val preview = LiveTrafficBridge.getManualPreview()
 
-        return CombinedTraffic(
+        val dbBased = CombinedTraffic(
             wifi = TrafficBytes(wifiPart.rxBytes + preview.wifi.rxBytes, wifiPart.txBytes + preview.wifi.txBytes),
             mobile = TrafficBytes(mobilePart.rxBytes + preview.mobile.rxBytes, mobilePart.txBytes + preview.mobile.txBytes)
         )
+
+        // اگر کل بازه ریست کمتر از بازه انتخابی است، آمار دقیق هسته جایگزین آمار ناقص دیتابیس می‌شود
+        if (kernelSinceReset != null) {
+            val wifiCap = if (prefs.manualResetWifiAt >= windowStart) kernelSinceReset.wifi else TrafficBytes(
+                rxBytes = minOf(dbBased.wifi.rxBytes, kernelSinceReset.wifi.rxBytes),
+                txBytes = minOf(dbBased.wifi.txBytes, kernelSinceReset.wifi.txBytes)
+            )
+            val mobCap = if (prefs.manualResetMobileAt >= windowStart) kernelSinceReset.mobile else TrafficBytes(
+                rxBytes = minOf(dbBased.mobile.rxBytes, kernelSinceReset.mobile.rxBytes),
+                txBytes = minOf(dbBased.mobile.txBytes, kernelSinceReset.mobile.txBytes)
+            )
+            return CombinedTraffic(wifi = wifiCap, mobile = mobCap)
+        }
+        return dbBased
     }
 
     fun queryCoreChartPoints(range: TimeRange): List<HourlyPoint> {
@@ -1015,6 +1174,20 @@ class CoreTrafficEngine(
             val info = pm.getApplicationInfo(pkg, 0)
             pm.getApplicationLabel(info).toString()
         }.getOrDefault(pkg)
+    }
+
+    private fun querySingleNetworkDeviceStats(networkType: Int, start: Long, end: Long): TrafficBytes {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || end <= start) return TrafficBytes()
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+            ?: return TrafficBytes()
+        var res = queryDeviceBucket(nsm, networkType, null, start, end)
+        if (networkType == ConnectivityManager.TYPE_MOBILE && res.totalBytes == 0L) {
+            val subId = getLegacySubscriberId()
+            if (subId != null) {
+                res = queryDeviceBucket(nsm, networkType, subId, start, end)
+            }
+        }
+        return res
     }
 
     private fun queryOsDeviceStats(start: Long, end: Long): CombinedTraffic {
