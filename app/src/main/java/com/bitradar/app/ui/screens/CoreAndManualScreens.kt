@@ -1,3 +1,4 @@
+// BitRadar v2.3
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
@@ -27,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +71,7 @@ import com.bitradar.app.ui.theme.GlassCard
 import com.bitradar.app.ui.theme.GlassChip
 import com.bitradar.app.ui.theme.GlassSectionTitle
 import com.bitradar.app.ui.theme.LocalGlassPalette
+import kotlinx.coroutines.flow.StateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,7 +88,7 @@ fun CoreMonitorScreen(
     lang: AppLanguage,
     volumeUnit: DisplayUnit,
     speedUnit: DisplayUnit,
-    liveSnapshot: LiveSpeedSnapshot,
+    liveSnapshotFlow: StateFlow<LiveSpeedSnapshot>,
     selectedRange: TimeRange,
     onRangeChange: (TimeRange) -> Unit,
     selectedFilter: NetworkFilter,
@@ -101,10 +104,10 @@ fun CoreMonitorScreen(
     val isFa = lang == AppLanguage.FA
 
     val chartTitle = when (selectedRange) {
-        TimeRange.HOURLY, TimeRange.TODAY -> if (isFa) "نمودار ساعتی امروز (از 00:00 تا 23:00)" else "Today Hourly Usage (00:00 - 23:00)"
-        TimeRange.DAILY -> if (isFa) "نمودار مصرف 24 ساعت گذشته" else "Last 24 Hours Usage"
-        TimeRange.WEEKLY -> if (isFa) "نمودار مصرف 7 روز گذشته" else "Last 7 Days Usage"
-        TimeRange.MONTHLY -> if (isFa) "نمودار مصرف 30 روز گذشته" else "Last 30 Days Usage"
+        TimeRange.HOURLY, TimeRange.TODAY -> if (isFa) "نمودار ساعتی امروز (از ۰۰:۰۰ تا ۲۳:۰۰)" else "Today Hourly Usage (00:00 - 23:00)"
+        TimeRange.DAILY -> if (isFa) "نمودار مصرف ۲۴ ساعت گذشته" else "Last 24 Hours Usage"
+        TimeRange.WEEKLY -> if (isFa) "نمودار مصرف ۷ روز گذشته" else "Last 7 Days Usage"
+        TimeRange.MONTHLY -> if (isFa) "نمودار مصرف ۳۰ روز گذشته" else "Last 30 Days Usage"
     }
     val isHourlyChart = selectedRange == TimeRange.HOURLY ||
         selectedRange == TimeRange.TODAY ||
@@ -167,11 +170,12 @@ fun CoreMonitorScreen(
             }
         }
 
+        // ایزوله‌سازی کامل جریان سرعت زنده در همین کارت تا کل صفحه هر ثانیه بازرسمی نشود (صرفه‌جویی شدید باتری)
         LiveSpeedPulseCard(
             strings = strings,
             lang = lang,
             speedUnit = speedUnit,
-            liveSnapshot = liveSnapshot
+            liveSnapshotFlow = liveSnapshotFlow
         )
 
         Row(
@@ -273,7 +277,7 @@ fun ManualCounterScreen(
     lang: AppLanguage,
     volumeUnit: DisplayUnit,
     speedUnit: DisplayUnit,
-    liveSnapshot: LiveSpeedSnapshot,
+    liveSnapshotFlow: StateFlow<LiveSpeedSnapshot>,
     selectedPeriod: ManualPeriod,
     onPeriodChange: (ManualPeriod) -> Unit,
     selectedFilter: NetworkFilter,
@@ -332,7 +336,7 @@ fun ManualCounterScreen(
             strings = strings,
             lang = lang,
             speedUnit = speedUnit,
-            liveSnapshot = liveSnapshot
+            liveSnapshotFlow = liveSnapshotFlow
         )
 
         Row(
@@ -458,8 +462,9 @@ private fun LiveSpeedPulseCard(
     strings: AppStrings,
     lang: AppLanguage,
     speedUnit: DisplayUnit,
-    liveSnapshot: LiveSpeedSnapshot
+    liveSnapshotFlow: StateFlow<LiveSpeedSnapshot>
 ) {
+    val liveSnapshot by liveSnapshotFlow.collectAsState()
     val p = LocalGlassPalette.current
     GlassCard(accentColor = p.primary) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -517,10 +522,6 @@ private fun LiveSpeedPulseCard(
     }
 }
 
-/**
- * گراف ضربانی زنده 60 ثانیه ای (1 دقیقه) با محافظت کامل در برابر خطاهای بازه مختصات،
- * نمایش محورهای X و Y و برچسب دقیق پیک روی قله دانلود (سبز) و آپلود (نارنجی).
- */
 @Composable
 private fun EcgLivePulseChart(
     rxHistory: List<Long>,
@@ -590,7 +591,7 @@ private fun EcgLivePulseChart(
                 LegendDot(color = PulseUploadOrange, label = "↑ ${strings.upload}")
             }
             Text(
-                text = if (isFa) "بازه 60 ثانیه (1 دقیقه)" else "60s Window (1 min)",
+                text = if (isFa) "بازه ۶۰ ثانیه (۱ دقیقه)" else "60s Window (1 min)",
                 color = p.textSecondary,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold
@@ -621,7 +622,6 @@ private fun EcgLivePulseChart(
                     typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
                 }
 
-                // محور Y (مقیاس سرعت)
                 val yTicks = listOf(
                     0f to formatCompactGraphSpeed(scaleMaxBytes, speedUnit, lang),
                     0.5f to formatCompactGraphSpeed(scaleMaxBytes / 2L, speedUnit, lang),
@@ -651,7 +651,6 @@ private fun EcgLivePulseChart(
                     strokeWidth = 1.3f
                 )
 
-                // محور X (زمان 60 ثانیه ای)
                 val xTicks = listOf(
                     0f to "-60s",
                     0.25f to "-45s",
@@ -739,7 +738,6 @@ private fun EcgLivePulseChart(
                 drawPulseWave(rxList, PulseDownloadGreen)
                 drawPulseWave(txList, PulseUploadOrange)
 
-                // برچسب عددی ایمن روی نقطه پیک دانلود و آپلود (بدون امکان کرش روی عرض های باریک)
                 val peakPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
                     textSize = 9.sp.toPx()
                     textAlign = AndroidPaint.Align.CENTER
