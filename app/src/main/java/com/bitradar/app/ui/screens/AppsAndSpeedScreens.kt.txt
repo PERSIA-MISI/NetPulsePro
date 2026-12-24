@@ -1,3 +1,4 @@
+// BitRadar v2.2
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
@@ -338,7 +339,6 @@ fun SpeedTestScreen(
         else -> state.uploadBytesPerSec
     }
 
-    // اولویت نمایش اطلاعات آی‌پی: اطلاعات تازه‌گرفته‌شده تست سرعت، در غیر این صورت نتیجه کلید نمایش آی‌پی
     val shownIp = state.userIp.ifBlank { userIpInfo.ip }
     val shownFlag = state.userFlagEmoji.ifBlank { userIpInfo.flagEmoji }
     val shownCountry = state.userCountryName.ifBlank { userIpInfo.countryName }
@@ -368,7 +368,6 @@ fun SpeedTestScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // جایگزین «آماده برای شروع تست»: کلید و بنر نمایش آی‌پی، کشور، شهر و پرچم کاربر
                 IpLocationTopBar(
                     isFa = isFa,
                     ip = shownIp,
@@ -380,7 +379,6 @@ fun SpeedTestScreen(
                     onClickFetch = onFetchUserIp
                 )
 
-                // نمایش وضعیت مرحله فعال فقط هنگام اجرا یا اتمام تست (حذف کامل متن «آماده برای شروع تست»)
                 if (state.stageLabel.isNotBlank()) {
                     Text(
                         text = state.stageLabel,
@@ -397,7 +395,6 @@ fun SpeedTestScreen(
                     )
                 }
 
-                // درجه آنالوگ مدرن: سبز با عقربه مشکی در تست دانلود، نارنجی با عقربه مشکی در تست آپلود
                 ModernAnalogSpeedometer(
                     speedBytesPerSec = gaugeSpeedBps,
                     displayUnit = activeUnit,
@@ -919,12 +916,6 @@ private fun ServerMetaRow(
     }
 }
 
-/**
- * درجه آنالوگ مدرن:
- * - هنگام تست دانلود: داخل درجه به رنگ سبز زنده + عقربه مشکی تیز و خوانا
- * - هنگام تست آپلود: داخل درجه به رنگ نارنجی زنده + عقربه مشکی تیز و خوانا
- * - در حالت آماده/پینگ: صفحه شیشه ای خنثی
- */
 @Composable
 private fun ModernAnalogSpeedometer(
     speedBytesPerSec: Long,
@@ -1028,7 +1019,6 @@ private fun ModernAnalogSpeedometer(
             val arcTopLeft = Offset(centerX - radius, centerY - radius)
             val arcSize = Size(radius * 2f, radius * 2f)
 
-            // رنگ داخل درجه آنالوگ (سبز در دانلود، نارنجی در آپلود، شیشه ای در حالت عادی)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(dialCenterColor, dialEdgeColor),
@@ -1039,7 +1029,6 @@ private fun ModernAnalogSpeedometer(
                 center = Offset(centerX, centerY)
             )
 
-            // حلقه ظریف بیرونی درجه
             drawCircle(
                 color = if (isColoredDial) Color.White.copy(alpha = 0.55f) else p.glassRimTop.copy(alpha = if (p.isDark) 0.28f else 0.58f),
                 radius = radius * 1.04f,
@@ -1047,7 +1036,6 @@ private fun ModernAnalogSpeedometer(
                 style = Stroke(width = 1.4.dp.toPx())
             )
 
-            // کمان پس زمینه مقیاس
             drawArc(
                 color = if (isColoredDial) Color.Black.copy(alpha = 0.25f) else p.glassSurfaceStrong,
                 startAngle = startAngle,
@@ -1058,7 +1046,6 @@ private fun ModernAnalogSpeedometer(
                 style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // کمان فعال تا موقعیت عقربه
             val activeSweep = sweepTotal * animatedFraction
             if (activeSweep > 0.5f) {
                 drawArc(
@@ -1134,7 +1121,6 @@ private fun ModernAnalogSpeedometer(
                 unitPaint
             )
 
-            // عقربه مخروطی مشکی با لبه ظریف روشن برای وضوح حداکثری روی صفحه سبز و نارنجی
             val needleDeg = startAngle + activeSweep
             val needleRad = needleDeg * PI / 180.0
             val perpRad = needleRad + PI / 2.0
@@ -1169,13 +1155,11 @@ private fun ModernAnalogSpeedometer(
             )
             drawPath(path = needlePath, color = needleColor)
 
-            // محور مرکزی مشکی با حلقه روشن
             drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 8.5.dp.toPx(), center = Offset(centerX, centerY))
             drawCircle(color = needleColor, radius = 6.2.dp.toPx(), center = Offset(centerX, centerY))
             drawCircle(color = Color.White.copy(alpha = 0.9f), radius = 2.0.dp.toPx(), center = Offset(centerX, centerY))
         }
 
-        // عدد دقیق سرعت زیر عقربه، کاملاً بدون کادر و بدون حاشیه
         Text(
             text = UnitFormatter.formatBytes(speedBytesPerSec, displayUnit, lang, isSpeed = true),
             color = p.textPrimary,

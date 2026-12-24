@@ -1,3 +1,4 @@
+// BitRadar v2.2
 package com.bitradar.app.ui.screens
 
 import androidx.compose.foundation.background
@@ -123,7 +124,6 @@ fun SettingsScreen(
     val isFa = lang == AppLanguage.FA
     var limitInput by remember(alarmConfig.limitMb) { mutableStateOf(alarmConfig.limitMb.toString()) }
 
-    // نمایش وضعیت واقعی هر دو کلید مطابق با مجوزهای تاییدشده (جلوگیری از نمایش کاذب روشن بودن پیش از مجوز)
     val effectiveStatusBarOn = liveNotification && hasNotifPerm
     val effectiveOverlayOn = floatingOverlayEnabled && hasOverlayPerm
 
@@ -158,7 +158,6 @@ fun SettingsScreen(
             )
         }
 
-        // 1- ظاهر، تم شیشه ای و زبان
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.appearanceSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -200,7 +199,6 @@ fun SettingsScreen(
             }
         }
 
-        // 2- واحد اندازه گیری بیت و بایت
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.unitsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -239,7 +237,6 @@ fun SettingsScreen(
             }
         }
 
-        // 3- نوار سرعت بالای صفحه (دو گزینه کاملاً مستقل و بدون تداخل)
         GlassCard(accentColor = p.primary) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -491,7 +488,6 @@ fun SettingsScreen(
             }
         }
 
-        // 4- تنظیمات ویجت صفحه اصلی
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -528,7 +524,6 @@ fun SettingsScreen(
             }
         }
 
-        // 5- آلارم سقف مصرف اینترنت
         GlassCard(accentColor = p.warning) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.alarmSection, color = p.warning, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -608,7 +603,6 @@ fun SettingsScreen(
             }
         }
 
-        // 6- مدیریت دسترسی ها (با اولویت اول: باز کردن قفل تنظیمات محدودشده اندروید)
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.permissionsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -777,7 +771,7 @@ fun UserGuideDialog(
     val sections = if (isFa) {
         listOf(
             "1- تب هسته و شمارنده دستی با گراف 60 ثانیه‌ای" to "در هر دو بخش هسته و شمارنده دستی، گراف ضربانی 1 دقیقه‌ای با محور زمان (X)، مقیاس سرعت (Y) و نمایش دقیق عدد پیک روی قله دانلود (سبز) و آپلود (نارنجی) فعال است. فیلتر هوشمند فیلترشکن به صورت دائمی در هسته برنامه نهفته است.",
-            "2- نوار سرعت کنار ساعت، نمایشگر رنگی و مصرف فوق‌بهینه باتری" to "هر دو نمایشگر کنار ساعت و شناور رنگی کاملاً مستقل کار می‌کنند. در زمان خاموشی صفحه و بیکاری، سرویس وارد حالت خواب عمیق می‌شود تا مصرف باتری به حداقل برسد.",
+            "2- نوار سرعت کنار ساعت، نمایشگر رنگی و مصرف فوق‌بهینه باتری" to "هر دو نمایشگر کنار ساعت و شناور رنگی کاملاً مستقل کار می‌کنند. در زمان خاموشی صفحه، سرویس وارد خواب عمیق ۵ دقیقه‌ای می‌شود و هسته اندروید به صورت سخت‌افزاری مصرف را دقیق ثبت می‌کند تا مصرف باتری به حداقل برسد.",
             "3- تب برنامه‌ها با رصد زنده" to "مصرف تک‌تک اپلیکیشن‌ها به‌صورت زنده به‌روزرسانی می‌شود و برنامه‌های فعال در لحظه با سرعت لحظه‌ای مشخص می‌شوند.",
             "4- تب تست سرعت با نمایش آی‌پی و درجه رنگی آنالوگ" to "با دکمه بالای صفحه یا شروع تست، آی‌پی، کشور، شهر و پرچم نمایش داده می‌شود. هنگام تست دانلود درجه به رنگ سبز و هنگام تست آپلود به رنگ نارنجی (با عقربه مشکی) درمی‌آید.",
             "5- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "امکان اسکن شبکه‌های وای‌فای اطراف (نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری و خلوت‌ترین کانال پیشنهادی) همراه با آنتن دو سیم‌کارت.",
@@ -786,7 +780,7 @@ fun UserGuideDialog(
     } else {
         listOf(
             "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart with X/Y axes and peak labels. Smart VPN deduplication runs automatically in the core engine.",
-            "2. Independent Speed Meters & Ultra-Low Battery" to "Status bar icon and floating colored meter operate independently with deep sleep when the screen is off.",
+            "2. Independent Speed Meters & Ultra-Low Battery" to "Status bar icon and floating colored meter operate independently with 5-minute deep sleep when the screen is off.",
             "3. Real-Time Per-App Usage" to "Live per-app usage updates highlighting actively transferring apps.",
             "4. Speed Test with IP/Location/Flag & Dynamic Analog Dial" to "Tap the top IP button or Start Test to see your IP, country, city, and flag. The analog dial turns green for Download and orange for Upload with a crisp black needle.",
             "5. Radar: Wi-Fi Sonar, Nearby Wi-Fi Scanner & Dual-SIM" to "Scans nearby Wi-Fi channels, security protocols, and standards alongside Dual-SIM metrics.",
