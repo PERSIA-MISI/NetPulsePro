@@ -46,6 +46,7 @@ import com.bitradar.app.R
 import com.bitradar.app.core.CoreTrafficEngine
 import com.bitradar.app.core.KernelCumulativeSnapshot
 import com.bitradar.app.core.LiveTrafficBridge
+import com.bitradar.app.core.PermissionHelper
 import com.bitradar.app.core.PhysicalCounterSample
 import com.bitradar.app.data.AppLanguage
 import com.bitradar.app.data.CombinedTraffic
@@ -97,7 +98,7 @@ class TrafficMonitorService : Service() {
     private var cachedNotifCount: Int = 1
     private var lastNotifCountCheckMs: Long = 0L
 
-    // اشیای ثابت برای رسم فوق سبک آیکون کنار ساعت (بدون تخصیص حافظه مکرر در هر ثانیه)
+    // اشیای ثابت برای رسم فوق سبک آیکون 64x64 کنار ساعت (مصرف حداقلی رم و CPU)
     private val condensedBoldTypeface: Typeface by lazy {
         Typeface.create("sans-serif-condensed", Typeface.BOLD)
     }
@@ -115,6 +116,11 @@ class TrafficMonitorService : Service() {
 
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var isScreenInteractive: Boolean = true
+    @Volatile private var configRevision: Long = 1L
+    @Volatile private var lastNotifWasZero: Boolean = false
+    @Volatile private var lastNotifRev: Long = -1L
+    @Volatile private var lastOverlayWasZero: Boolean = false
+    @Volatile private var lastOverlayRev: Long = -1L
     @Volatile private var lastRenderedNotifKey: String = ""
     @Volatile private var lastRenderedOverlayKey: String = ""
     @Volatile private var lastRenderedStatusBarEnabled: Boolean? = null
@@ -136,8 +142,7 @@ class TrafficMonitorService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     isScreenInteractive = true
-                    lastRenderedNotifKey = ""
-                    lastRenderedOverlayKey = ""
+                    configRevision++
                     wakeChannel.trySend(Unit)
                 }
             }
@@ -189,11 +194,12 @@ class TrafficMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val showStatusBar = prefs.liveNotificationEnabled
+        val action = intent?.action
+        val hasNotifPerm = PermissionHelper.hasNotificationPermission(this)
+        val showStatusBar = displayConfig.statusBarSpeedEnabled && hasNotifPerm
         val showOverlay = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
 
-        if (intent?.action == ACTION_STOP || (!showStatusBar && !showOverlay && !hasActiveWidgets(force = true))) {
-            // پیش از توقف سرویس، الزام اندروید 8+ برای startForeground رعایت می شود تا کرش ندهد
+        if (action == ACTION_STOP || (!showStatusBar && !showOverlay && !hasActiveWidgets(force = true))) {
             ensureForegroundStarted(buildSilentBackgroundNotification())
             removeFloatingOverlay()
             stopForeground(true)
@@ -201,10 +207,18 @@ class TrafficMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        // بازنشانی کش نمایش تا هر تغییر در کلیدها یا دادن مجوز بلافاصله در کسری از ثانیه اعمال شود
+        // باطل کردن کش برای اعمال فوری تغییرات تنظیمات و کلیدها
+        configRevision++
         lastRenderedNotifKey = ""
         lastRenderedOverlayKey = ""
+        lastNotifWasZero = false
+        lastOverlayWasZero = false
         lastRenderedStatusBarEnabled = showStatusBar
+
+        // هنگام روشن کردن مستقیم آیکون کنار ساعت، اعلان قبلی پاک و تازه ثبت می شود تا در MIUI فوراً ظاهر شود
+        if (action == ACTION_FORCE_SHOW_STATUS_BAR && showStatusBar) {
+            runCatching { notifManager.cancel(LIVE_NOTIF_ID) }
+        }
 
         val notif = if (showStatusBar) {
             buildLiveNotification(
@@ -228,7 +242,7 @@ class TrafficMonitorService : Service() {
 
     private fun hasActiveWidgets(force: Boolean = false): Boolean {
         val now = System.currentTimeMillis()
-        if (!force && now - lastWidgetCheckMs < 45_000L) return cachedHasWidgets
+        if (!force && now - lastWidgetCheckMs < 60_000L) return cachedHasWidgets
         lastWidgetCheckMs = now
         cachedHasWidgets = runCatching {
             val mgr = AppWidgetManager.getInstance(this)
@@ -256,6 +270,7 @@ class TrafficMonitorService : Service() {
             var lastWidgetBroadcastMs = 0L
             var hadTrafficSinceSync = false
             var idleZeroStreak = 0
+            var wasScreenOff = !isScreenInteractive
 
             var secondsElapsedSinceNotif = 0
             var accRxNotif = 0L
@@ -265,12 +280,16 @@ class TrafficMonitorService : Service() {
             while (isActive) {
                 val screenOn = isScreenInteractive
                 val uiVisible = isUiObserving
-                // خواب عمیق 120 ثانیه ای هنگام خاموشی صفحه (کاهش 8 برابری بیدارباش CPU در پس زمینه)
-                // هنگام روشنی صفحه و بیکاری طولانی در پس زمینه: هر 2 ثانیه (و بازگشت فوری به 1 ثانیه به محض عبور ترافیک)
+
+                // بهینه سازی حداکثری باتری بدون از دست رفتن حتی 1 بایت از آمار مصرف:
+                // ۱- صفحه خاموش با دسترسی هسته: خواب 5 دقیقه ای (300 ثانیه) چون هسته اندروید خودش سخت افزاری می شمارد
+                // ۲- صفحه روشن داخل اپ: هر 1 ثانیه برای گراف زنده 60 ثانیه ای
+                // ۳- صفحه روشن خارج اپ و بیکار (سرعت صفر): هر 3 ثانیه (کاهش 3 برابری بیدارباش CPU)
+                // ۴- صفحه روشن خارج اپ با ترافیک فعال: مطابق بازه انتخابی کاربر (پیش فرض 1 ثانیه)
                 val sleepDurationMs = when {
-                    !screenOn -> if (prevKernelSnap != null) 120_000L else 30_000L
+                    !screenOn -> if (prevKernelSnap != null) 300_000L else 60_000L
                     uiVisible -> 1000L
-                    idleZeroStreak >= 6 -> 2000L
+                    idleZeroStreak >= 3 -> 3000L
                     else -> 1000L
                 }
                 val loopStartMs = System.currentTimeMillis()
@@ -285,6 +304,8 @@ class TrafficMonitorService : Service() {
                     val now = System.currentTimeMillis()
                     val elapsedSec = ((now - loopStartMs) / 1000.0).coerceAtLeast(0.5)
                     val interactiveNow = isScreenInteractive
+                    val wokeFromScreenOff = wasScreenOff && interactiveNow
+                    wasScreenOff = !interactiveNow
 
                     val currSample = engine.readPhysicalCounterSample()
                     val vpnActive = engine.isVpnActive()
@@ -336,13 +357,13 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    // استعلام هسته فقط وقتی واقعاً ترافیک عبور کرده باشد (صفر استعلام و صفر نوشتن دیسک در زمان بیکاری!)
+                    // همگام سازی با هسته فقط هنگام وجود ترافیک یا بیدار شدن از خاموشی صفحه (صفر مصرف در بیکاری)
                     val kernelIntervalMs = when {
-                        !interactiveNow -> 120_000L
-                        isUiObserving -> 10_000L
-                        else -> 16_000L
+                        !interactiveNow -> 300_000L
+                        isUiObserving -> 12_000L
+                        else -> 25_000L
                     }
-                    if (hadTrafficSinceSync && (now - lastKernelSyncMs >= kernelIntervalMs)) {
+                    if ((hadTrafficSinceSync && (now - lastKernelSyncMs >= kernelIntervalMs)) || wokeFromScreenOff) {
                         lastKernelSyncMs = now
                         hadTrafficSinceSync = false
 
@@ -406,7 +427,6 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    // هنگام خاموشی صفحه، هیچ رندر، تخصیص حافظه یا اعلان انجام نمی شود
                     if (!interactiveNow) {
                         continue
                     }
@@ -414,7 +434,6 @@ class TrafficMonitorService : Service() {
                     val secRxBps = (deltaRx / elapsedSec).toLong()
                     val secTxBps = (deltaTx / elapsedSec).toLong()
 
-                    // ثبت فوق سبک در بافر حلقوی 60 ثانیه ای (بدون هیچ تخصیص لیست جدید در پس زمینه)
                     val stepCount = elapsedSec.toInt().coerceIn(1, 3)
                     pushPulseSample(secRxBps, secTxBps, stepCount)
 
@@ -424,7 +443,6 @@ class TrafficMonitorService : Service() {
                     lastTodayMobile = cachedToday.mobile.totalBytes
                     lastVpnActive = vpnActive
 
-                    // فقط زمانی که کاربر داخل اپلیکیشن بیت رادار است، تاریخچه 60 تایی به رابط کاربری ارسال می شود
                     if (isUiObserving) {
                         emitCurrentSnapshotToUi(secRxBps, secTxBps, activeNet, vpnActive, cachedToday, now)
                     }
@@ -440,38 +458,53 @@ class TrafficMonitorService : Service() {
                         accTxNotif = 0L
                         secondsElapsedSinceNotif = 0
 
-                        syncFloatingOverlay(avgRxPerSec, avgTxPerSec, vpnActive, forceUpdate = false)
+                        val revNow = configRevision
+                        val isZeroSpeed = avgRxPerSec == 0L && avgTxPerSec == 0L
 
-                        val showStatusBarNow = prefs.liveNotificationEnabled
+                        // مسیر سریع بیکاری: وقتی سرعت صفر مانده و تنظیمات عوض نشده، صفر رندر و صفر تماس سیستمی!
+                        if (!(isZeroSpeed && lastOverlayWasZero && lastOverlayRev == revNow && overlayView != null)) {
+                            syncFloatingOverlay(avgRxPerSec, avgTxPerSec, vpnActive, forceUpdate = false)
+                            lastOverlayWasZero = isZeroSpeed
+                            lastOverlayRev = revNow
+                        }
+
+                        val showStatusBarNow = displayConfig.statusBarSpeedEnabled &&
+                            PermissionHelper.hasNotificationPermission(this@TrafficMonitorService)
+
                         if (showStatusBarNow) {
-                            // تغییر کلید فقط هنگام تغییر عدد نمایش داده شده یا تغییر 256 کیلوبایتی مصرف روزانه
-                            val notifKey = computeRenderKey(
-                                avgRxPerSec,
-                                avgTxPerSec,
-                                vpnActive,
-                                cachedToday.grandTotal / (256L * 1024L)
-                            )
-                            if (notifKey != lastRenderedNotifKey || lastRenderedStatusBarEnabled != true) {
-                                lastRenderedNotifKey = notifKey
-                                lastRenderedStatusBarEnabled = true
-                                val notif = buildLiveNotification(
-                                    rxBps = avgRxPerSec,
-                                    txBps = avgTxPerSec,
-                                    todayWifi = cachedToday.wifi.totalBytes,
-                                    todayMobile = cachedToday.mobile.totalBytes,
-                                    vpnActive = vpnActive
+                            if (!(isZeroSpeed && lastNotifWasZero && lastNotifRev == revNow && lastRenderedStatusBarEnabled == true)) {
+                                // کلید اعلان فقط هنگام تغییر عدد سرعت یا تغییر 1 مگابایتی مصرف روزانه عوض می شود
+                                val notifKey = computeRenderKey(
+                                    avgRxPerSec,
+                                    avgTxPerSec,
+                                    vpnActive,
+                                    cachedToday.grandTotal / (1024L * 1024L)
                                 )
-                                runCatching { notifManager.notify(LIVE_NOTIF_ID, notif) }
+                                if (notifKey != lastRenderedNotifKey || lastRenderedStatusBarEnabled != true) {
+                                    lastRenderedNotifKey = notifKey
+                                    lastRenderedStatusBarEnabled = true
+                                    val notif = buildLiveNotification(
+                                        rxBps = avgRxPerSec,
+                                        txBps = avgTxPerSec,
+                                        todayWifi = cachedToday.wifi.totalBytes,
+                                        todayMobile = cachedToday.mobile.totalBytes,
+                                        vpnActive = vpnActive
+                                    )
+                                    runCatching { notifManager.notify(LIVE_NOTIF_ID, notif) }
+                                }
+                                lastNotifWasZero = isZeroSpeed
+                                lastNotifRev = revNow
                             }
                         } else if (lastRenderedStatusBarEnabled != false) {
                             lastRenderedStatusBarEnabled = false
                             lastRenderedNotifKey = ""
+                            lastNotifWasZero = false
                             runCatching { notifManager.notify(LIVE_NOTIF_ID, buildSilentBackgroundNotification()) }
                         }
 
-                        // نوشتن روی حافظه و ارسال پیام به ویجت فقط در صورتی که واقعاً ویجت روی صفحه اصلی باشد
+                        // نوشتن و بروزرسانی ویجت فقط در صورت وجود ویجت واقعی روی صفحه اصلی
                         if (hasActiveWidgets()) {
-                            val widgetMinGapMs = if (avgRxPerSec + avgTxPerSec > 2048L) 8_000L else 25_000L
+                            val widgetMinGapMs = if (avgRxPerSec + avgTxPerSec > 2048L) 10_000L else 30_000L
                             if (now - lastWidgetBroadcastMs >= widgetMinGapMs) {
                                 lastWidgetBroadcastMs = now
                                 prefs.saveWidgetSnapshot(
@@ -514,7 +547,7 @@ class TrafficMonitorService : Service() {
         val baseX = displayConfig.floatingRightX
         val baseY = displayConfig.floatingTopY
         val autoShift = displayConfig.autoShiftNearCamera
-        val liveIconActive = prefs.liveNotificationEnabled
+        val liveIconActive = displayConfig.statusBarSpeedEnabled && PermissionHelper.hasNotificationPermission(this)
         val key = computeRenderKey(
             rxBps,
             txBps,
@@ -601,6 +634,7 @@ class TrafficMonitorService : Service() {
                         MotionEvent.ACTION_UP -> {
                             displayConfig.floatingRightX = params.x
                             displayConfig.floatingTopY = params.y
+                            configRevision++
                             lastRenderedOverlayKey = ""
                             true
                         }
@@ -656,7 +690,7 @@ class TrafficMonitorService : Service() {
         vpnActive: Boolean,
         badgeWidthPx: Int
     ): Int {
-        if (!autoShiftEnabled || baseY > 95) return baseX
+        if (!autoShiftEnabled || baseY > 95 || baseX >= 260) return baseX
 
         val screenW = resources.displayMetrics.widthPixels.coerceAtLeast(720)
         if (cachedCutoutRightPx < 0) {
@@ -678,14 +712,14 @@ class TrafficMonitorService : Service() {
 
         var extraShift = 0
         if (liveIconActive && baseX < 250) extraShift += 58
-        if (vpnActive && baseX < 260) extraShift += 24
+        if (vpnActive) extraShift += 24
 
         val now = System.currentTimeMillis()
-        if (now - lastNotifCountCheckMs >= 10_000L) {
+        if (now - lastNotifCountCheckMs >= 15_000L) {
             lastNotifCountCheckMs = now
             cachedNotifCount = runCatching { notifManager.activeNotifications?.size ?: 0 }.getOrDefault(0)
         }
-        if (cachedNotifCount > 1 && baseX < 260) extraShift += 34
+        if (cachedNotifCount > 1) extraShift += 34
 
         return (baseX + extraShift).coerceAtMost(maxSafeXBeforeCamera)
     }
@@ -783,10 +817,6 @@ class TrafficMonitorService : Service() {
         runCatching { notifManager.notify(ALARM_NOTIF_ID, notif) }
     }
 
-    /**
-     * اعلان بی‌صدا و مخفی از نوار بالا برای زمانی که کاربر فقط نمایشگر شناور رنگی را روشن کرده
-     * و آیکون سرعت کنار ساعت را خاموش کرده است (حذف کامل تداخل بین دو گزینه).
-     */
     private fun buildSilentBackgroundNotification(): Notification {
         val lang = prefs.language
         val title = if (lang == AppLanguage.FA) "بیت‌رادار فعال است" else "BitRadar Running"
@@ -917,18 +947,19 @@ class TrafficMonitorService : Service() {
             return cached
         }
 
-        val size = 96
+        // ابعاد بهینه 64x64 (4 برابر سبک‌تر از 128x128 و کاملاً واضح برای آیکون 24dp نوار بالا)
+        val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         if (mode == StatusBarSpeedMode.BOTH) {
-            iconPaint.strokeWidth = 1.6f
-            drawTightCenteredText(canvas, line1, topY = 0f, bottomY = 44f, canvasW = size.toFloat())
-            drawTightCenteredText(canvas, line2, topY = 50f, bottomY = 96f, canvasW = size.toFloat())
+            iconPaint.strokeWidth = 1.2f
+            drawTightCenteredText(canvas, line1, topY = 0f, bottomY = 29f, canvasW = size.toFloat())
+            drawTightCenteredText(canvas, line2, topY = 34f, bottomY = 64f, canvasW = size.toFloat())
         } else {
-            iconPaint.strokeWidth = 2.0f
-            drawTightCenteredText(canvas, line1, topY = 0f, bottomY = 54f, canvasW = size.toFloat())
             iconPaint.strokeWidth = 1.4f
-            drawTightCenteredText(canvas, line2, topY = 60f, bottomY = 96f, canvasW = size.toFloat())
+            drawTightCenteredText(canvas, line1, topY = 0f, bottomY = 36f, canvasW = size.toFloat())
+            iconPaint.strokeWidth = 1.0f
+            drawTightCenteredText(canvas, line2, topY = 40f, bottomY = 64f, canvasW = size.toFloat())
         }
         val icon = IconCompat.createWithBitmap(bmp)
         cachedIconKey = key
@@ -944,7 +975,7 @@ class TrafficMonitorService : Service() {
         canvasW: Float
     ) {
         if (text.isBlank()) return
-        val targetH = (bottomY - topY).coerceAtLeast(8f)
+        val targetH = (bottomY - topY).coerceAtLeast(6f)
         val maxW = canvasW - 2f
 
         iconPaint.textScaleX = 1.0f
@@ -1056,6 +1087,7 @@ class TrafficMonitorService : Service() {
         const val ACTION_STOP = "com.bitradar.app.ACTION_STOP_SERVICE"
         const val ACTION_UPDATE_WIDGET = "com.bitradar.app.ACTION_UPDATE_WIDGET"
         const val ACTION_REFRESH_CONFIG = "com.bitradar.app.ACTION_REFRESH_CONFIG"
+        const val ACTION_FORCE_SHOW_STATUS_BAR = "com.bitradar.app.ACTION_FORCE_SHOW_STATUS_BAR"
 
         @Volatile
         var isUiObserving: Boolean = false
@@ -1143,20 +1175,29 @@ class TrafficMonitorService : Service() {
             }
         }
 
-        fun syncServiceLifecycle(context: Context) {
+        fun syncServiceLifecycle(context: Context, forceStatusBarRefresh: Boolean = false) {
+            val dc = DisplayConfigManager(context)
             val prefs = PrefsManager(context)
-            val needStatusBar = prefs.liveNotificationEnabled
+            val needStatusBar = dc.statusBarSpeedEnabled && PermissionHelper.hasNotificationPermission(context)
             val needOverlay = isFloatingOverlayEnabled(context) && canDrawOverlays(context)
+            prefs.liveNotificationEnabled = needStatusBar || needOverlay
+
             if (needStatusBar || needOverlay) {
-                refreshConfig(context)
+                val intent = Intent(context, TrafficMonitorService::class.java).apply {
+                    action = if (forceStatusBarRefresh && needStatusBar) {
+                        ACTION_FORCE_SHOW_STATUS_BAR
+                    } else {
+                        ACTION_REFRESH_CONFIG
+                    }
+                }
+                runCatching { ContextCompat.startForegroundService(context, intent) }
             } else {
                 stop(context)
             }
         }
 
         fun start(context: Context) {
-            val intent = Intent(context, TrafficMonitorService::class.java)
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            syncServiceLifecycle(context, forceStatusBarRefresh = false)
         }
 
         fun stop(context: Context) {
@@ -1167,10 +1208,7 @@ class TrafficMonitorService : Service() {
         }
 
         fun refreshConfig(context: Context) {
-            val intent = Intent(context, TrafficMonitorService::class.java).apply {
-                action = ACTION_REFRESH_CONFIG
-            }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            syncServiceLifecycle(context, forceStatusBarRefresh = false)
         }
 
         fun canDrawOverlays(context: Context): Boolean {
@@ -1189,7 +1227,6 @@ class TrafficMonitorService : Service() {
             }
         }
 
-        // پیش فرض در نصب تازه خاموش است تا با آیکون کنار ساعت و نبود مجوز تداخل نداشته باشد
         fun isFloatingOverlayEnabled(context: Context): Boolean {
             val sp = context.applicationContext.getSharedPreferences("bitradar_display_config", Context.MODE_PRIVATE)
             return sp.getBoolean("floating_overlay_enabled", false)
