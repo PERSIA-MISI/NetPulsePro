@@ -1,3 +1,4 @@
+// BitRadar v2.3
 package com.bitradar.app
 
 import android.Manifest
@@ -6,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import com.bitradar.app.data.HourlyPoint
 import com.bitradar.app.data.ManualPeriod
 import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.PrefsManager
+import com.bitradar.app.data.RefreshInterval
 import com.bitradar.app.data.SpeedTestConfig
 import com.bitradar.app.data.SpeedTestState
 import com.bitradar.app.data.TimeRange
@@ -92,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var speedEngine: SpeedTestEngine
     private lateinit var radarEngine: SignalRadarEngine
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var resumeTick by mutableIntStateOf(0)
     private var isAppForeground by mutableStateOf(true)
 
@@ -105,16 +109,10 @@ class MainActivity : ComponentActivity() {
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            displayConfig.pendingStatusBarEnable = false
-            displayConfig.statusBarSpeedEnabled = true
-            TrafficMonitorService.syncServiceLifecycle(this, forceStatusBarRefresh = true)
-        } else {
-            displayConfig.pendingStatusBarEnable = false
-            displayConfig.statusBarSpeedEnabled = false
-            TrafficMonitorService.syncServiceLifecycle(this)
-        }
+        displayConfig.pendingStatusBarEnable = false
+        displayConfig.statusBarSpeedEnabled = granted
         resumeTick++
+        TrafficMonitorService.syncServiceLifecycle(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,16 +125,21 @@ class MainActivity : ComponentActivity() {
         speedEngine = SpeedTestEngine()
         radarEngine = SignalRadarEngine(this)
 
-        // در نصب تازه هر دو نمایشگر سرعت به صورت تمیز و هماهنگ خاموش هستند تا با یک لمس بدون نیاز به خاموش/روشن کردن فعال شوند
-        if (!displayConfig.v22DefaultsInitialized) {
-            displayConfig.v22DefaultsInitialized = true
-            displayConfig.statusBarSpeedEnabled = false
+        if (!displayConfig.v23DefaultsInitialized) {
+            displayConfig.v23DefaultsInitialized = true
+            displayConfig.refreshInterval = RefreshInterval.SEC_2
             displayConfig.pendingStatusBarEnable = false
-            TrafficMonitorService.setFloatingOverlayEnabled(this, false)
             TrafficMonitorService.setPendingOverlayEnable(this, false)
-            prefs.liveNotificationEnabled = false
+            if (!PermissionHelper.hasNotificationPermission(this)) {
+                displayConfig.statusBarSpeedEnabled = false
+            }
+            if (!TrafficMonitorService.canDrawOverlays(this)) {
+                TrafficMonitorService.setFloatingOverlayEnabled(this, false)
+            }
         }
 
+        // ثبت فوری مبنای هسته برای شمارنده دستی تا از ثانیه صفر آماده اندازه‌گیری باشد
+        coreEngine.ensureManualKernelBaseline()
         TrafficMonitorService.syncServiceLifecycle(this)
 
         setContent {
@@ -145,7 +148,6 @@ class MainActivity : ComponentActivity() {
                 isAppForeground = isAppForeground,
                 prefs = prefs,
                 displayConfig = displayConfig,
-                db = db,
                 coreEngine = coreEngine,
                 speedEngine = speedEngine,
                 radarEngine = radarEngine,
@@ -177,22 +179,30 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         isAppForeground = true
         TrafficMonitorService.setUiObserving(true)
+        syncPendingPermissionsAndService()
 
-        var forceStatusBar = false
-        // فعال سازی خودکار نمایشگر شناور بلافاصله پس از برگشت از صفحه مجوز
+        // بررسی مجدد با تاخیر ۴۰۰ میلی‌ثانیه برای رفع باگ کش تاخیری اندروید/شیائومی پس از برگشت از صفحه مجوزها
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                syncPendingPermissionsAndService()
+            }
+        }, 400L)
+    }
+
+    private fun syncPendingPermissionsAndService() {
+        coreEngine.ensureManualKernelBaseline()
+
         if (TrafficMonitorService.isPendingOverlayEnable(this) && TrafficMonitorService.canDrawOverlays(this)) {
             TrafficMonitorService.setPendingOverlayEnable(this, false)
             TrafficMonitorService.setFloatingOverlayEnabled(this, true)
         }
-        // فعال سازی خودکار نوار کنار ساعت بلافاصله پس از برگشت از تنظیمات اعلان
         if (displayConfig.pendingStatusBarEnable && PermissionHelper.hasNotificationPermission(this)) {
             displayConfig.pendingStatusBarEnable = false
             displayConfig.statusBarSpeedEnabled = true
-            forceStatusBar = true
         }
 
         resumeTick++
-        TrafficMonitorService.syncServiceLifecycle(this, forceStatusBarRefresh = forceStatusBar)
+        TrafficMonitorService.syncServiceLifecycle(this)
         BitRadarWidgetProvider.requestUpdate(this)
     }
 
@@ -225,7 +235,6 @@ private fun BitRadarRootApp(
     isAppForeground: Boolean,
     prefs: PrefsManager,
     displayConfig: DisplayConfigManager,
-    db: TrafficDatabase,
     coreEngine: CoreTrafficEngine,
     speedEngine: SpeedTestEngine,
     radarEngine: SignalRadarEngine,
@@ -238,7 +247,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.2"
+            val vName = pInfo.versionName ?: "2.3"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -246,7 +255,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.2 (Build 12)")
+        }.getOrDefault("v2.3 (Build 13)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -316,7 +325,6 @@ private fun BitRadarRootApp(
         floatingTopY = displayConfig.floatingTopY
     }
 
-    val liveSnapshot by TrafficMonitorService.liveSnapshot.collectAsState()
     var coreRange by rememberSaveable { mutableStateOf(TimeRange.TODAY) }
     var coreFilter by rememberSaveable { mutableStateOf(NetworkFilter.ALL) }
     var coreTraffic by remember { mutableStateOf(CombinedTraffic()) }
@@ -341,22 +349,55 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
+    // اگر سرویس پس‌زمینه خاموش است (هر دو نمایشگر سرعت خاموش‌اند)، فقط هنگام حضور در تب هسته/شمارنده گراف زنده را تغذیه کن
+    LaunchedEffect(isAppForeground, selectedTab, statusBarSpeedEnabled, floatingOverlayEnabled) {
+        if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
+        delay(300L)
+        if (TrafficMonitorService.isServiceRunning) return@LaunchedEffect
+
+        withContext(Dispatchers.IO) {
+            var prev = coreEngine.readPhysicalCounterSample()
+            while (isActive && !TrafficMonitorService.isServiceRunning) {
+                delay(1000L)
+                val curr = coreEngine.readPhysicalCounterSample()
+                val vpn = coreEngine.isVpnActive()
+                val net = coreEngine.getActivePhysicalNetwork()
+                if (curr.valid && prev.valid && prev.fromProcNetDev == curr.fromProcNetDev) {
+                    val deltas = coreEngine.computeCleanLiveDeltas(prev, curr, vpn)
+                    LiveTrafficBridge.addUnflushedPreview(deltas)
+                    TrafficMonitorService.pushInAppLiveSample(
+                        rxBps = deltas.totalRx,
+                        txBps = deltas.totalTx,
+                        activeNet = net,
+                        vpnActive = vpn
+                    )
+                }
+                prev = curr
+            }
+        }
+    }
+
+    // بارگذاری نمودار میله‌ای سنگین فقط یک بار هنگام ورود به تب هسته یا تغییر بازه (بدون فشار مداوم روی باتری)
+    LaunchedEffect(isAppForeground, selectedTab, coreRange, resumeTick, manualRefreshCounter) {
+        if (!isAppForeground || selectedTab != 0) return@LaunchedEffect
+        val pts = withContext(Dispatchers.IO) {
+            runCatching { coreEngine.queryCoreChartPoints(coreRange) }.getOrDefault(emptyList())
+        }
+        chartPoints = pts
+    }
+
+    // به‌روزرسانی آمار عددی هسته و شمارنده دستی هر ۴ ثانیه فقط در تب فعال (حفظ باتری)
     LaunchedEffect(isAppForeground, selectedTab, coreRange, manualPeriod, resumeTick, manualRefreshCounter) {
         if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
-        var tick = 0
         while (isActive) {
             withContext(Dispatchers.IO) {
                 if (selectedTab == 0) {
                     coreTraffic = coreEngine.queryCoreUsage(coreRange)
-                    if (tick % 3 == 0) {
-                        chartPoints = coreEngine.queryCoreChartPoints(coreRange)
-                    }
                 } else if (selectedTab == 1) {
                     manualTraffic = coreEngine.queryManualUsage(manualPeriod)
                 }
             }
-            tick++
-            delay(3000L)
+            delay(4000L)
         }
     }
 
@@ -369,7 +410,7 @@ private fun BitRadarRootApp(
             }
             appItems = updated
             appsLoading = false
-            delay(2500L)
+            delay(4000L)
         }
     }
 
@@ -405,7 +446,7 @@ private fun BitRadarRootApp(
                             lang = language,
                             volumeUnit = volumeUnit,
                             speedUnit = speedUnit,
-                            liveSnapshot = liveSnapshot,
+                            liveSnapshotFlow = TrafficMonitorService.liveSnapshot,
                             selectedRange = coreRange,
                             onRangeChange = { coreRange = it },
                             selectedFilter = coreFilter,
@@ -423,7 +464,7 @@ private fun BitRadarRootApp(
                             lang = language,
                             volumeUnit = volumeUnit,
                             speedUnit = speedUnit,
-                            liveSnapshot = liveSnapshot,
+                            liveSnapshotFlow = TrafficMonitorService.liveSnapshot,
                             selectedPeriod = manualPeriod,
                             onPeriodChange = { manualPeriod = it },
                             selectedFilter = manualFilter,
@@ -433,32 +474,19 @@ private fun BitRadarRootApp(
                             mobileResetAt = mobileResetAt,
                             onReset = { filter ->
                                 val now = System.currentTimeMillis()
-                                db.resetManual(filter)
-                                LiveTrafficBridge.resetManualPreview(filter)
-                                when (filter) {
-                                    NetworkFilter.ALL -> {
-                                        prefs.manualResetWifiAt = now
-                                        prefs.manualResetMobileAt = now
-                                        wifiResetAt = now
-                                        mobileResetAt = now
-                                    }
-                                    NetworkFilter.WIFI -> {
-                                        prefs.manualResetWifiAt = now
-                                        wifiResetAt = now
-                                    }
-                                    NetworkFilter.MOBILE -> {
-                                        prefs.manualResetMobileAt = now
-                                        mobileResetAt = now
+                                scope.launch(Dispatchers.IO) {
+                                    coreEngine.resetManualCounter(filter, now)
+                                    val fresh = coreEngine.queryManualUsage(manualPeriod)
+                                    withContext(Dispatchers.Main) {
+                                        if (filter == NetworkFilter.ALL || filter == NetworkFilter.WIFI) wifiResetAt = now
+                                        if (filter == NetworkFilter.ALL || filter == NetworkFilter.MOBILE) mobileResetAt = now
+                                        manualTraffic = fresh
+                                        manualRefreshCounter++
+                                        BitRadarWidgetProvider.requestUpdate(context)
                                     }
                                 }
-                                TrafficMonitorService.syncServiceLifecycle(context)
-                                manualRefreshCounter++
-                                BitRadarWidgetProvider.requestUpdate(context)
                             },
-                            onRefresh = {
-                                TrafficMonitorService.syncServiceLifecycle(context)
-                                manualRefreshCounter++
-                            }
+                            onRefresh = { manualRefreshCounter++ }
                         )
 
                         2 -> AppsUsageScreen(
@@ -611,7 +639,7 @@ private fun BitRadarRootApp(
                                     displayConfig.pendingStatusBarEnable = false
                                     statusBarSpeedEnabled = enabled
                                     displayConfig.statusBarSpeedEnabled = enabled
-                                    TrafficMonitorService.syncServiceLifecycle(context, forceStatusBarRefresh = enabled)
+                                    TrafficMonitorService.syncServiceLifecycle(context)
                                 }
                             },
                             floatingOverlayEnabled = floatingOverlayEnabled,
