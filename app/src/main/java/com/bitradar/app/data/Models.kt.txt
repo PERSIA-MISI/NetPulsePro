@@ -1,3 +1,4 @@
+// BitRadar v2.2
 package com.bitradar.app.data
 
 enum class AppLanguage { FA, EN }
