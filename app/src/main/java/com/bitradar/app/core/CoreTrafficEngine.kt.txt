@@ -1,3 +1,4 @@
+// BitRadar v2.2
 package com.bitradar.app.core
 
 import android.app.usage.NetworkStats
@@ -181,10 +182,7 @@ class CoreTrafficEngine(
     private var cachedVpnUids: Set<Int> = emptySet()
     private var lastVpnScanTime: Long = 0L
 
-    // بررسی یکباره دسترسی به /proc/net/dev (حذف فراخوانی های تکراری فایل سیستم در اندروید 10+)
     @Volatile private var procNetDevAvailable: Boolean? = null
-
-    // پایش رویدادمحور وضعیت شبکه (صفر فراخوانی Binder هنگام ثابت بودن شبکه -> کاهش شدید مصرف باتری)
     @Volatile private var networkCallbackRegistered: Boolean = false
     @Volatile private var lastNetStateTime: Long = 0L
     @Volatile private var cachedVpnActive: Boolean = false

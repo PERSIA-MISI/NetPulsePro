@@ -1,3 +1,4 @@
+// BitRadar v2.2
 package com.bitradar.app.core
 
 import android.os.Build
@@ -73,7 +74,6 @@ class SpeedTestEngine {
     private val cancelled = AtomicBoolean(false)
 
     val servers: List<TestServer> = listOf(
-        // سرورهای داخلی ایران
         TestServer(
             id = "ir_arvan",
             nameFa = "ایران - ابر آروان",
@@ -138,7 +138,6 @@ class SpeedTestEngine {
             downloadUrl = "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
-        // سرورهای خارجی
         TestServer(
             id = "cf_global",
             nameFa = "خارج - کلودفلر جهانی",
@@ -309,71 +308,26 @@ class SpeedTestEngine {
     )
 
     private val faCountryNames: Map<String, String> = mapOf(
-        "IR" to "ایران",
-        "DE" to "آلمان",
-        "NL" to "هلند",
-        "US" to "آمریکا",
-        "GB" to "انگلستان",
-        "FR" to "فرانسه",
-        "FI" to "فنلاند",
-        "TR" to "ترکیه",
-        "AE" to "امارات",
-        "CA" to "کانادا",
-        "SE" to "سوئد",
-        "CH" to "سوئیس",
-        "AT" to "اتریش",
-        "IT" to "ایتالیا",
-        "ES" to "اسپانیا",
-        "PL" to "لهستان",
-        "SG" to "سنگاپور",
-        "JP" to "ژاپن",
-        "RU" to "روسیه",
-        "AM" to "ارمنستان",
-        "GE" to "گرجستان",
-        "AZ" to "آذربایجان",
-        "QA" to "قطر",
-        "OM" to "عمان",
-        "KW" to "کویت",
-        "BH" to "بحرین",
-        "SA" to "عربستان",
-        "IQ" to "عراق",
-        "IN" to "هند",
-        "PK" to "پاکستان",
-        "AU" to "استرالیا",
-        "NO" to "نروژ",
-        "DK" to "دانمارک",
-        "BE" to "بلژیک",
-        "CZ" to "چک",
-        "HU" to "مجارستان",
-        "RO" to "رومانی",
-        "BG" to "بلغارستان",
-        "GR" to "یونان",
-        "HK" to "هنگ‌کنگ",
-        "KR" to "کره جنوبی",
-        "UA" to "اوکراین",
-        "IE" to "ایرلند",
-        "PT" to "پرتغال",
-        "BR" to "برزیل",
-        "KZ" to "قزاقستان",
-        "CN" to "چین",
-        "MY" to "مالزی",
-        "LU" to "لوکزامبورگ",
-        "LV" to "لتونی",
-        "LT" to "لیتوانی",
-        "EE" to "استونی",
-        "MD" to "مولداوی",
-        "RS" to "صربستان",
-        "SK" to "اسلواکی",
-        "CY" to "قبرس"
+        "IR" to "ایران", "DE" to "آلمان", "NL" to "هلند", "US" to "آمریکا",
+        "GB" to "انگلستان", "FR" to "فرانسه", "FI" to "فنلاند", "TR" to "ترکیه",
+        "AE" to "امارات", "CA" to "کانادا", "SE" to "سوئد", "CH" to "سوئیس",
+        "AT" to "اتریش", "IT" to "ایتالیا", "ES" to "اسپانیا", "PL" to "لهستان",
+        "SG" to "سنگاپور", "JP" to "ژاپن", "RU" to "روسیه", "AM" to "ارمنستان",
+        "GE" to "گرجستان", "AZ" to "آذربایجان", "QA" to "قطر", "OM" to "عمان",
+        "KW" to "کویت", "BH" to "بحرین", "SA" to "عربستان", "IQ" to "عراق",
+        "IN" to "هند", "PK" to "پاکستان", "AU" to "استرالیا", "NO" to "نروژ",
+        "DK" to "دانمارک", "BE" to "بلژیک", "CZ" to "چک", "HU" to "مجارستان",
+        "RO" to "رومانی", "BG" to "بلغارستان", "GR" to "یونان", "HK" to "هنگ‌کنگ",
+        "KR" to "کره جنوبی", "UA" to "اوکراین", "IE" to "ایرلند", "PT" to "پرتغال",
+        "BR" to "برزیل", "KZ" to "قزاقستان", "CN" to "چین", "MY" to "مالزی",
+        "LU" to "لوکزامبورگ", "LV" to "لتونی", "LT" to "لیتوانی", "EE" to "استونی",
+        "MD" to "مولداوی", "RS" to "صربستان", "SK" to "اسلواکی", "CY" to "قبرس"
     )
 
     fun cancel() {
         cancelled.set(true)
     }
 
-    /**
-     * استعلام سریع آی‌پی، کشور، شهر و پرچم کاربر (هم در حالت مستقیم و هم از داخل فیلترشکن)
-     */
     suspend fun fetchUserIpInfo(isFa: Boolean): UserIpInfo = withContext(Dispatchers.IO) {
         val geo = fetchClientGeoInfo()
         if (geo == null || geo.ip.isBlank()) {
@@ -477,7 +431,6 @@ class SpeedTestEngine {
         onUpdate(currentState)
 
         try {
-            // گام ۱: دریافت فوری آی‌پی، کشور، شهر و پرچم کاربر و نمایش بلافاصله در بالای کارت
             val clientGeo = fetchClientGeoInfo()
             if (cancelled.get()) {
                 onUpdate(currentState.copy(isRunning = false, activePhase = SpeedTestPhase.IDLE, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
@@ -508,7 +461,6 @@ class SpeedTestEngine {
             )
             onUpdate(currentState)
 
-            // گام ۲: انتخاب دقیق نزدیک‌ترین سرور
             val server: TestServer = when (config.serverId) {
                 AUTO_IRAN_ID -> {
                     currentState = currentState.copy(
@@ -560,7 +512,6 @@ class SpeedTestEngine {
                 null
             }
 
-            // مرحله ۱: نمایش پینگ، جیتر و پکت لاست در ابتدای تست
             currentState = currentState.copy(
                 activePhase = SpeedTestPhase.PING,
                 activeServerName = srvName,
@@ -599,7 +550,7 @@ class SpeedTestEngine {
             )
             onUpdate(currentState)
 
-            // مکث دقیق 3 ثانیه‌ای پس از ثبت پینگ و جیتر پیش از شروع تست سرعت
+            // مکث دقیق 3 ثانیه‌ای پس از ثبت پینگ و جیتر
             for (sec in 3 downTo 1) {
                 if (cancelled.get()) {
                     onUpdate(currentState.copy(isRunning = false, activePhase = SpeedTestPhase.IDLE, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
@@ -620,7 +571,7 @@ class SpeedTestEngine {
             val totalBytesTarget = config.sizeMb.coerceIn(10, 200).toLong() * 1024L * 1024L
             val connCount = config.connections.coerceIn(1, 8)
 
-            // مرحله ۲: تست دانلود (درجه آنالوگ سبز با عقربه مشکی)
+            // تست دانلود (درجه آنالوگ سبز با عقربه مشکی)
             if (config.mode == SpeedTestMode.DOWNLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.DOWNLOAD,
@@ -659,7 +610,7 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            // مرحله ۳: تست آپلود (درجه آنالوگ نارنجی با عقربه مشکی)
+            // تست آپلود (درجه آنالوگ نارنجی با عقربه مشکی)
             if (config.mode == SpeedTestMode.UPLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.UPLOAD,
@@ -818,7 +769,6 @@ class SpeedTestEngine {
         var lon: Double? = null
         var cfColo: String? = null
 
-        // منبع ۱: Cloudflare Meta (بسیار سریع، شامل IP، کد کشور، شهر، ISP، مختصات و نود POP)
         runCatching {
             val jsonStr = httpsGetText("https://speed.cloudflare.com/meta", 2800) ?: return@runCatching
             val obj = JSONObject(jsonStr)
@@ -832,7 +782,6 @@ class SpeedTestEngine {
             cfColo = obj.optString("colo", "").trim().ifBlank { null }
         }
 
-        // منبع ۲: ipwho.is برای تکمیل شهر/کشور/مختصات در صورت ناقص بودن منبع اول
         if (ip.isBlank() || countryCode.isBlank() || city.isBlank() || lat == null) {
             runCatching {
                 val jsonStr = httpsGetText("https://ipwho.is/", 3200) ?: return@runCatching
@@ -851,7 +800,6 @@ class SpeedTestEngine {
             }
         }
 
-        // منبع ۳: Cloudflare Trace به عنوان پشتیبان سبک
         if (ip.isBlank() || cfColo == null || countryCode.isBlank()) {
             runCatching {
                 val trace = httpsGetText("https://speed.cloudflare.com/cdn-cgi/trace", 2400) ?: return@runCatching
@@ -886,7 +834,7 @@ class SpeedTestEngine {
                 readTimeout = timeoutMs
                 instanceFollowRedirects = true
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BitRadar/2.1")
+                setRequestProperty("User-Agent", "BitRadar/2.2")
             }
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -1361,7 +1309,7 @@ class SpeedTestEngine {
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/2.1")
+                    setRequestProperty("User-Agent", "BitRadar/2.2")
                 }
                 if (conn.responseCode !in 200..299) {
                     if (activeUrl != fallbackUrl) {
@@ -1478,7 +1426,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/2.1")
+                    setRequestProperty("User-Agent", "BitRadar/2.2")
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
