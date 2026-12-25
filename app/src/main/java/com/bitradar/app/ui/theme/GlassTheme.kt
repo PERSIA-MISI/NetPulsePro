@@ -1,3 +1,4 @@
+// BitRadar v2.5
 package com.bitradar.app.ui.theme
 
 import androidx.compose.foundation.Canvas
@@ -9,9 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,12 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,7 +69,6 @@ data class GlassPalette(
 
 val LocalGlassPalette = compositionLocalOf { pinkGlassDarkPalette() }
 
-// تم ۱: شیشه ای صورتی (حالت شب - رز تیره مخملی با شیشه صورتی شفاف و درخشان)
 private fun pinkGlassDarkPalette() = GlassPalette(
     bgTop = Color(0xFF190714),
     bgMid = Color(0xFF2D0D24),
@@ -85,7 +92,6 @@ private fun pinkGlassDarkPalette() = GlassPalette(
     isPureDark = false
 )
 
-// تم ۱: شیشه ای صورتی (حالت روز - صورتی پاستلی شفاف و مدرن با خوانایی بالا)
 private fun pinkGlassLightPalette() = GlassPalette(
     bgTop = Color(0xFFFBCFE8),
     bgMid = Color(0xFFFCE7F3),
@@ -109,7 +115,6 @@ private fun pinkGlassLightPalette() = GlassPalette(
     isPureDark = false
 )
 
-// تم ۲: دارک شیشه ای (حالت شب - مشکی خالص با شیشه دودی نقره ای)
 private fun pureDarkGlassPalette() = GlassPalette(
     bgTop = Color(0xFF000000),
     bgMid = Color(0xFF06080D),
@@ -133,7 +138,6 @@ private fun pureDarkGlassPalette() = GlassPalette(
     isPureDark = true
 )
 
-// تم ۲: نسخه روشن (حالت روز - کریستال آبی-فیروزه ای ملایم)
 private fun pureCrystalDayPalette() = GlassPalette(
     bgTop = Color(0xFFD1FAE5),
     bgMid = Color(0xFFE0F2FE),
@@ -217,7 +221,6 @@ fun GlassBackground(content: @Composable BoxScope.() -> Unit) {
                 )
             )
     ) {
-        // هاله نوری نرم و یکنواخت پشت شیشه بدون هیچ خط یا دایره مزاحم
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
@@ -245,9 +248,10 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val p = LocalGlassPalette.current
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(20.dp)
     val rimAccent = accentColor ?: p.glassBorder
 
+    // رندر بهینه‌شده بدون ساخت Path در هر فریم برای حفظ باتری و روانی روی اندروید ۵
     Box(
         modifier = modifier
             .clip(shape)
@@ -257,48 +261,28 @@ fun GlassCard(
                         p.glassHighlight,
                         p.glassSurface,
                         if (p.isPureDark) Color(0x08FFFFFF) else p.glassSurface.copy(alpha = 0.22f)
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(800f, 900f)
+                    )
                 )
             )
             .drawBehind {
-                val sheen = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(size.width * 0.62f, 0f)
-                    lineTo(size.width * 0.25f, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                drawPath(
-                    path = sheen,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (p.isDark) (if (p.isPureDark) 0.08f else 0.15f) else 0.38f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width * 0.55f, size.height * 0.72f)
-                    )
-                )
                 drawLine(
                     brush = Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = if (p.isDark) 0.52f else 0.95f),
+                            Color.White.copy(alpha = if (p.isDark) 0.45f else 0.90f),
                             Color.Transparent
                         )
                     ),
                     start = Offset(size.width * 0.10f, 1.5f),
                     end = Offset(size.width * 0.90f, 1.5f),
-                    strokeWidth = 2.0f
+                    strokeWidth = 1.8f
                 )
             }
             .border(
-                width = 1.15.dp,
+                width = 1.1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        p.glassRimTop.copy(alpha = if (p.isPureDark) 0.55f else 0.85f),
+                        p.glassRimTop.copy(alpha = if (p.isPureDark) 0.52f else 0.82f),
                         rimAccent.copy(alpha = 0.48f),
                         Color.White.copy(alpha = if (p.isDark) 0.09f else 0.35f),
                         rimAccent.copy(alpha = 0.62f)
@@ -306,7 +290,7 @@ fun GlassCard(
                 ),
                 shape = shape
             )
-            .padding(14.dp),
+            .padding(12.dp),
         content = content
     )
 }
@@ -321,7 +305,7 @@ fun GlassButton(
     enabled: Boolean = true
 ) {
     val p = LocalGlassPalette.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(15.dp)
     val tint = when {
         isDanger -> p.danger
         isPrimary -> p.primary
@@ -352,21 +336,9 @@ fun GlassButton(
         modifier = modifier
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topBg, bottomBg)))
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (p.isDark) 0.16f else 0.48f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.50f
-                    )
-                )
-            }
-            .border(1.2.dp, borderBrush, shape)
+            .border(1.1.dp, borderBrush, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -381,12 +353,18 @@ fun GlassButton(
                 p.textSecondary.copy(alpha = 0.5f)
             },
             fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * دکمه چیپ سازگار کامل با اندروید ۵ و صفحه‌های کوچک (نمایش کامل متن بدون برش ناقص)
+ */
 @Composable
 fun GlassChip(
     text: String,
@@ -395,7 +373,7 @@ fun GlassChip(
     modifier: Modifier = Modifier
 ) {
     val p = LocalGlassPalette.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(13.dp)
     val bg = if (selected) {
         Brush.verticalGradient(
             listOf(
@@ -416,21 +394,9 @@ fun GlassChip(
         modifier = modifier
             .clip(shape)
             .background(bg)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (p.isDark) 0.15f else 0.40f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.45f
-                    )
-                )
-            }
-            .border(1.1.dp, borderBrush, shape)
+            .border(1.05.dp, borderBrush, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -438,11 +404,14 @@ fun GlassChip(
             color = if (selected) {
                 if (p.isDark) Color.White else p.primary
             } else {
-                p.textPrimary.copy(alpha = 0.88f)
+                p.textPrimary.copy(alpha = 0.90f)
             },
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 12.sp,
-            maxLines = 1
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -460,17 +429,126 @@ fun GlassBadge(
             .clip(shape)
             .background(p.badgeBacking)
             .background(color.copy(alpha = 0.18f))
-            .border(1.1.dp, color.copy(alpha = 0.85f), shape)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .border(1.05.dp, color.copy(alpha = 0.85f), shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/**
+ * دو دکمه عمودی روی هم جایگزین دکمه رفرش در تب‌های هسته، شمارنده و برنامه‌ها:
+ * ۱- دکمه بالایی با نماد پاور: خروج کامل و پاک از برنامه و سرویس‌ها
+ * ۲- دکمه پایینی با نماد هیبرید: رفتن به پس‌زمینه فوق‌کم‌مصرف (فقط رصد هسته و شمارنده دستی)
+ */
+@Composable
+fun ExitAndHybridButtons(
+    exitLabel: String,
+    hybridLabel: String,
+    onFullExit: () -> Unit,
+    onEnterHybrid: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalGlassPalette.current
+    val pillShape = RoundedCornerShape(11.dp)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalAlignment = Alignment.End
+    ) {
+        // دکمه بالا: خاموش/خروج کامل با نماد پاور برداری (واضح روی اندروید ۵ تا ۱۵)
+        Row(
+            modifier = Modifier
+                .widthIn(min = 78.dp)
+                .clip(pillShape)
+                .background(p.danger.copy(alpha = if (p.isDark) 0.24f else 0.16f))
+                .border(1.dp, p.danger.copy(alpha = 0.82f), pillShape)
+                .clickable(onClick = onFullExit)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Canvas(modifier = Modifier.size(13.dp)) {
+                val strokeW = 1.9.dp.toPx()
+                val pad = strokeW / 2f + 0.5f
+                drawArc(
+                    color = p.danger,
+                    startAngle = -52f,
+                    sweepAngle = 284f,
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = Size(size.width - pad * 2f, size.height - pad * 2f),
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+                drawLine(
+                    color = p.danger,
+                    start = Offset(size.width / 2f, 0.5f),
+                    end = Offset(size.width / 2f, size.height * 0.48f),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = exitLabel,
+                color = if (p.isDark) Color.White else p.danger,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        // دکمه پایین: حالت هیبریدی فوق‌کم‌مصرف پس‌زمینه با نماد هلال/خواب کم‌مصرف
+        Row(
+            modifier = Modifier
+                .widthIn(min = 78.dp)
+                .clip(pillShape)
+                .background(p.success.copy(alpha = if (p.isDark) 0.22f else 0.15f))
+                .border(1.dp, p.success.copy(alpha = 0.82f), pillShape)
+                .clickable(onClick = onEnterHybrid)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Canvas(modifier = Modifier.size(13.dp)) {
+                val strokeW = 1.8.dp.toPx()
+                val pad = strokeW / 2f + 0.5f
+                // حلقه نیمه‌باز خواب + نقطه مرکزی (نماد حالت آماده به کار فوق‌کم‌مصرف)
+                drawArc(
+                    color = p.success,
+                    startAngle = 35f,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = Size(size.width - pad * 2f, size.height - pad * 2f),
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+                drawCircle(
+                    color = p.success,
+                    radius = 2.1.dp.toPx(),
+                    center = Offset(size.width * 0.54f, size.height * 0.52f)
+                )
+            }
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = hybridLabel,
+                color = if (p.isDark) Color.White else p.success,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -488,18 +566,21 @@ fun GlassSectionTitle(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = title,
                 color = p.textPrimary,
                 fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     color = p.textSecondary,
                     fontSize = 11.sp,
+                    lineHeight = 15.sp,
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
