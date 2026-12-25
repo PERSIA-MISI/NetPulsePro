@@ -1,6 +1,7 @@
-// BitRadar v2.3
+// BitRadar v2.5
 package com.bitradar.app.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.data.AlarmConfig
@@ -52,8 +54,8 @@ import com.bitradar.app.data.RefreshInterval
 import com.bitradar.app.data.StatusBarColor
 import com.bitradar.app.data.StatusBarSpeedMode
 import com.bitradar.app.data.ThemeStyle
-import com.bitradar.app.data.UnitFormatter
 import com.bitradar.app.data.WidgetCoreScope
+import com.bitradar.app.data.nativeChipLabel
 import com.bitradar.app.ui.theme.GlassBadge
 import com.bitradar.app.ui.theme.GlassButton
 import com.bitradar.app.ui.theme.GlassCard
@@ -89,10 +91,13 @@ fun SettingsScreen(
     floatingSpeedSize: FloatingSpeedSize,
     onFloatingSpeedSizeChange: (FloatingSpeedSize) -> Unit,
     floatingRightX: Int,
+    maxFloatingRightX: Int,
     onFloatingRightXChange: (Int) -> Unit,
     floatingTopY: Int,
+    maxFloatingTopY: Int,
     onFloatingTopYChange: (Int) -> Unit,
     onResetFloatingPos: () -> Unit,
+    onSetFloatingBelowClock: () -> Unit,
     hasOverlayPerm: Boolean,
     onOpenOverlayPerm: () -> Unit,
     refreshInterval: RefreshInterval,
@@ -127,12 +132,30 @@ fun SettingsScreen(
     val effectiveStatusBarOn = liveNotification && hasNotifPerm
     val effectiveOverlayOn = floatingOverlayEnabled && hasOverlayPerm
 
+    // ترتیب دقیق درخواستی ۸ زبان در یک ردیف فشرده و قابل اسکرول افقی:
+    // انگلیسی، فارسی، عربی، هندی، چینی، فرانسوی، آلمانی، اسپانیایی
+    val orderedLanguages = remember {
+        listOf(
+            AppLanguage.EN,
+            AppLanguage.FA,
+            AppLanguage.AR,
+            AppLanguage.HI,
+            AppLanguage.ZH,
+            AppLanguage.FR,
+            AppLanguage.DE,
+            AppLanguage.ES
+        )
+    }
+
+    val safeMaxX = maxFloatingRightX.coerceAtLeast(200)
+    val safeMaxY = maxFloatingTopY.coerceAtLeast(180)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         GlassSectionTitle(
             title = strings.settingsTitle,
@@ -146,34 +169,42 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             GlassButton(
-                text = if (isFa) "راهنمای کامل برنامه" else "Complete Guide",
+                text = strings.completeGuideBtn,
                 onClick = onOpenGuide,
                 isPrimary = true,
                 modifier = Modifier.weight(1f)
             )
             GlassButton(
-                text = if (isFa) "راه‌اندازی دسترسی‌ها" else "Setup Wizard",
+                text = strings.setupWizardBtn,
                 onClick = onOpenSetupWizard,
                 modifier = Modifier.weight(1f)
             )
         }
 
+        // ۱- ظاهر، تم شیشه‌ای و انتخاب ۸ زبان در یک ردیف
         GlassCard(accentColor = p.primary) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(strings.appearanceSection, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
                 Text(strings.languageLabel, color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    GlassChip("فارسی", lang == AppLanguage.FA, { onLanguageChange(AppLanguage.FA) }, Modifier.weight(1f))
-                    GlassChip("English", lang == AppLanguage.EN, { onLanguageChange(AppLanguage.EN) }, Modifier.weight(1f))
+                    orderedLanguages.forEach { l ->
+                        GlassChip(
+                            text = l.nativeChipLabel(),
+                            selected = lang == l,
+                            onClick = { onLanguageChange(l) }
+                        )
+                    }
                 }
 
                 SettingSwitchRow(
                     title = strings.darkModeLabel,
-                    subtitle = if (isFa) "تغییر بین تم شب (تیره) و روز (روشن)" else "Switch between dark and light themes",
+                    subtitle = strings.darkModeSub,
                     checked = isDark,
                     onCheckedChange = onDarkChange
                 )
@@ -181,7 +212,7 @@ fun SettingsScreen(
                 Text(strings.themeStyleLabel, color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     GlassChip(
                         strings.themeNeon,
@@ -199,8 +230,9 @@ fun SettingsScreen(
             }
         }
 
+        // ۲- واحدهای اندازه‌گیری
         GlassCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(strings.unitsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
                 Text(strings.volumeUnitLabel, color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -212,7 +244,7 @@ fun SettingsScreen(
                 ) {
                     DisplayUnit.entries.forEach { u ->
                         GlassChip(
-                            text = UnitFormatter.unitDisplayName(u, lang),
+                            text = DisplayConfigManager.unitLabel(u, lang),
                             selected = volumeUnit == u,
                             onClick = { onVolumeUnitChange(u) }
                         )
@@ -228,7 +260,7 @@ fun SettingsScreen(
                 ) {
                     DisplayUnit.entries.forEach { u ->
                         GlassChip(
-                            text = UnitFormatter.unitDisplayName(u, lang),
+                            text = DisplayConfigManager.unitLabel(u, lang),
                             selected = speedUnit == u,
                             onClick = { onSpeedUnitChange(u) }
                         )
@@ -237,43 +269,34 @@ fun SettingsScreen(
             }
         }
 
+        // ۳- نوار سرعت بالای صفحه (کنار ساعت و نمایشگر شناور رنگی)
         GlassCard(accentColor = p.primary) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
-                    text = if (isFa) "نوار سرعت بالای صفحه (کنار ساعت و شناور رنگی)" else "Top Speed Meter (Status Bar & Floating)",
+                    text = strings.topSpeedSection,
                     color = p.primary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
 
                 SettingSwitchRow(
-                    title = if (isFa) "نوار سرعت زنده کنار ساعت (اعلان دائمی)" else "Live Speed in Status Bar (Notification)",
-                    subtitle = if (isFa) {
-                        if (hasNotifPerm) "نمایش آنی سرعت (ک بایت / م بایت) کنار ساعت به صورت مستقل"
-                        else "برای روشن شدن نیاز به تایید مجوز اعلان دارد؛ با زدن کلید درخواست می‌شود"
-                    } else {
-                        if (hasNotifPerm) "Shows live speed next to clock independently"
-                        else "Requires notification permission; tap to grant and enable"
-                    },
+                    title = strings.statusBarLiveTitle,
+                    subtitle = if (hasNotifPerm) strings.statusBarLiveSubOn else strings.statusBarLiveSubOff,
                     checked = effectiveStatusBarOn,
                     onCheckedChange = onLiveNotificationChange
                 )
 
-                if (effectiveStatusBarOn) {
+                if (effectiveStatusBarOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     Text(
-                        text = if (isFa) {
-                            "\u200Fنکته گوشی‌های شیائومی: اگر کنار ساعت به‌جای عدد سرعت سه نقطه (...) می‌بینید، در تنظیمات گوشی وارد «اعلان‌ها و مرکز کنترل ← نوار وضعیت ← تعداد آیکون‌های اعلان» شوید و روی ۳ آیکون قرار دهید."
-                        } else {
-                            "Xiaomi tip: If you see (...) next to the clock, go to Phone Settings -> Notifications & Control center -> Status bar -> Number of notification icons shown -> set to 3."
-                        },
+                        text = strings.xiaomiNotifTip,
                         color = p.warning,
                         fontSize = 10.5.sp,
-                        lineHeight = 16.sp
+                        lineHeight = 15.sp
                     )
                 }
 
                 Text(
-                    text = if (isFa) "حالت نمایش سرعت در بالای صفحه" else "Speed Display Mode",
+                    text = strings.speedDisplayMode,
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -294,21 +317,15 @@ fun SettingsScreen(
                 }
 
                 SettingSwitchRow(
-                    title = if (isFa) "نوار سرعت شناور رنگی (دوخطی قابل جابه‌جایی)" else "Floating Colored Speed Meter (Stacked)",
-                    subtitle = if (isFa) {
-                        if (hasOverlayPerm) "کم‌مصرف و مستقل از اعلان کنار ساعت؛ با انگشت یا اهرم‌های زیر جابه‌جا می‌شود"
-                        else "با روشن کردن این کلید، صفحه مجوز نمایش روی برنامه‌ها باز می‌شود و بلافاصله فعال می‌گردد"
-                    } else {
-                        if (hasOverlayPerm) "Battery-friendly and independent of status bar icon; drag or use sliders below"
-                        else "Tap to grant Display Over Apps permission and activate immediately"
-                    },
+                    title = strings.floatingTitle,
+                    subtitle = if (hasOverlayPerm) strings.floatingSubOn else strings.floatingSubOff,
                     checked = effectiveOverlayOn,
                     onCheckedChange = onFloatingOverlayChange
                 )
 
                 if (!hasOverlayPerm) {
                     GlassButton(
-                        text = if (isFa) "دادن اجازه نمایش روی برنامه‌ها (برای نوار سرعت رنگی)" else "Grant Display Over Other Apps Permission",
+                        text = strings.grantOverlayBtn,
                         onClick = onOpenOverlayPerm,
                         isPrimary = true,
                         modifier = Modifier.fillMaxWidth()
@@ -316,24 +333,22 @@ fun SettingsScreen(
                 }
 
                 if (effectiveOverlayOn) {
-                    SettingSwitchRow(
-                        title = if (isFa) "جابه‌جایی خودکار به سمت دوربین سلفی" else "Auto-Shift Away From Status Icons",
-                        subtitle = if (isFa) {
-                            "هنگام ظاهر شدن آیکون در نوار بالا، خودکار کمی به سمت دوربین کشیده می‌شود تا زیر آن نرود"
-                        } else {
-                            "Automatically shifts toward the camera cutout if another icon appears at its spot"
-                        },
-                        checked = autoShiftNearCamera,
-                        onCheckedChange = onAutoShiftNearCameraChange
-                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        SettingSwitchRow(
+                            title = strings.autoShiftTitle,
+                            subtitle = strings.autoShiftSub,
+                            checked = autoShiftNearCamera,
+                            onCheckedChange = onAutoShiftNearCameraChange
+                        )
+                    }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(13.dp))
                             .background(p.glassSurface)
-                            .border(1.dp, p.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                            .padding(10.dp),
+                            .border(1.dp, p.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(13.dp))
+                            .padding(9.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
@@ -341,18 +356,15 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             GlassChip(
-                                text = if (isFa) "کنار ساعت (پیش‌فرض)" else "Next to Clock",
+                                text = strings.nextToClock,
                                 selected = false,
                                 onClick = onResetFloatingPos,
                                 modifier = Modifier.weight(1f)
                             )
                             GlassChip(
-                                text = if (isFa) "کمی پایین‌تر از ساعت" else "Below Clock",
+                                text = strings.belowClock,
                                 selected = false,
-                                onClick = {
-                                    onFloatingRightXChange(165)
-                                    onFloatingTopYChange(86)
-                                },
+                                onClick = onSetFloatingBelowClock,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -362,21 +374,21 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isFa) "جابه‌جایی افقی (فاصله از راست)" else "Horizontal Offset (From Right)",
+                                text = strings.horizOffset,
                                 color = p.textSecondary,
                                 fontSize = 11.sp
                             )
                             Text(
-                                text = "\u200E$floatingRightX px",
+                                text = "\u200E${floatingRightX.coerceIn(0, safeMaxX)} px",
                                 color = p.primary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Slider(
-                            value = floatingRightX.toFloat(),
+                            value = floatingRightX.coerceIn(0, safeMaxX).toFloat(),
                             onValueChange = { onFloatingRightXChange(it.roundToInt()) },
-                            valueRange = 0f..900f,
+                            valueRange = 0f..safeMaxX.toFloat(),
                             colors = SliderDefaults.colors(
                                 thumbColor = p.primary,
                                 activeTrackColor = p.primary,
@@ -389,21 +401,21 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isFa) "جابه‌جایی عمودی (فاصله از بالا)" else "Vertical Offset (From Top)",
+                                text = strings.vertOffset,
                                 color = p.textSecondary,
                                 fontSize = 11.sp
                             )
                             Text(
-                                text = "\u200E$floatingTopY px",
+                                text = "\u200E${floatingTopY.coerceIn(0, safeMaxY)} px",
                                 color = p.primary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Slider(
-                            value = floatingTopY.toFloat(),
+                            value = floatingTopY.coerceIn(0, safeMaxY).toFloat(),
                             onValueChange = { onFloatingTopYChange(it.roundToInt()) },
-                            valueRange = 0f..450f,
+                            valueRange = 0f..safeMaxY.toFloat(),
                             colors = SliderDefaults.colors(
                                 thumbColor = p.primary,
                                 activeTrackColor = p.primary,
@@ -414,14 +426,14 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = if (isFa) "اندازه فونت نوار سرعت شناور" else "Floating Speed Font Size",
+                    text = strings.floatingFontSize,
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     FloatingSpeedSize.entries.forEach { sz ->
                         GlassChip(
@@ -434,52 +446,54 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = if (isFa) "رنگ نوار سرعت شناور، اعلان و ویجت" else "Floating Bar, Notification & Widget Color",
+                    text = strings.barColorLabel,
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     StatusBarColor.entries.forEach { col ->
                         val selected = statusBarColor == col
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(13.dp))
                                 .background(if (selected) p.primary.copy(alpha = 0.28f) else p.glassSurface)
                                 .border(
-                                    1.2.dp,
+                                    1.1.dp,
                                     if (selected) p.primary else p.glassBorder.copy(alpha = 0.4f),
-                                    RoundedCornerShape(14.dp)
+                                    RoundedCornerShape(13.dp)
                                 )
                                 .clickable { onStatusBarColorChange(col) }
-                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(12.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
                                     .background(Color(col.argb))
                                     .border(1.dp, Color.Gray, CircleShape)
                             )
-                            Spacer(modifier = Modifier.size(5.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
                             Text(
                                 text = DisplayConfigManager.colorLabel(col, lang),
                                 color = p.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
                 Text(
-                    text = if (isFa) "بازه زمانی به‌روزرسانی نوار بالا و ویجت" else "Status Bar & Widget Refresh Interval",
+                    text = strings.refreshIntervalLabel,
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -501,23 +515,24 @@ fun SettingsScreen(
             }
         }
 
+        // ۴- تنظیمات ویجت صفحه اصلی
         GlassCard(accentColor = p.success) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
-                    text = if (isFa) "تنظیمات ویجت صفحه اصلی" else "Home Screen Widget Settings",
+                    text = strings.widgetSection,
                     color = p.success,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isFa) "بازه آمار هسته در ویجت" else "Core Stats Period in Widget",
+                    text = strings.widgetPeriodLabel,
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     WidgetCoreScope.entries.forEach { scope ->
                         GlassChip(
@@ -529,20 +544,21 @@ fun SettingsScreen(
                     }
                 }
                 SettingSwitchRow(
-                    title = if (isFa) "نمایش شمارنده دستی قابل ریست در ویجت" else "Show Manual Counter in Widget",
-                    subtitle = if (isFa) "نمایش مصرف بازه ریست‌شده در کنار آمار هسته روی صفحه اصلی" else "Show your resettable counter alongside Core stats on home screen",
+                    title = strings.widgetShowManualTitle,
+                    subtitle = strings.widgetShowManualSub,
                     checked = widgetShowManual,
                     onCheckedChange = onWidgetShowManualChange
                 )
             }
         }
 
+        // ۵- آلارم سقف مصرف اینترنت
         GlassCard(accentColor = p.warning) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(strings.alarmSection, color = p.warning, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 SettingSwitchRow(
                     title = strings.alarmEnableLabel,
-                    subtitle = if (isFa) "ارسال هشدار هنگام رسیدن به سقف تعیین‌شده" else "Alert when usage reaches your limit",
+                    subtitle = strings.alarmSub,
                     checked = alarmConfig.enabled,
                     onCheckedChange = { onAlarmConfigChange(alarmConfig.copy(enabled = it)) }
                 )
@@ -607,7 +623,7 @@ fun SettingsScreen(
                 Text(strings.alarmScopeLabel, color = p.textPrimary, fontSize = 12.sp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     GlassChip(strings.scopeDaily, alarmConfig.scope == 0, { onAlarmConfigChange(alarmConfig.copy(scope = 0)) }, Modifier.weight(1f))
                     GlassChip(strings.scopeMonthly, alarmConfig.scope == 1, { onAlarmConfigChange(alarmConfig.copy(scope = 1)) }, Modifier.weight(1f))
@@ -616,32 +632,39 @@ fun SettingsScreen(
             }
         }
 
+        // ۶- مدیریت دسترسی‌ها (مخفی کردن گزینه‌های نامربوط اندروید ۱۳/۶ روی اندروید ۵ برای تجربه کاربری تمیز)
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.permissionsSection, color = p.secondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    PermissionRow(
+                        title = strings.permRestricted,
+                        granted = hasRestrictedUnlocked,
+                        strings = strings,
+                        onClick = onOpenRestrictedSettings
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PermissionRow(strings.permUsage, hasUsagePerm, strings, onOpenUsage)
+                    PermissionRow(
+                        title = strings.permOverlay,
+                        granted = hasOverlayPerm,
+                        strings = strings,
+                        onClick = onOpenOverlayPerm
+                    )
+                    PermissionRow(strings.permBattery, hasBatteryExemption, strings, onOpenBattery)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    PermissionRow(
+                        title = strings.permKeepAlive,
+                        granted = hasKeepAlive,
+                        strings = strings,
+                        onClick = onOpenKeepAlive
+                    )
+                }
                 PermissionRow(
-                    title = if (isFa) "قدم اول: باز کردن قفل «تنظیمات محدودشده» (اطلاعات برنامه)" else "Step 1: Unlock Restricted Settings (App Info)",
-                    granted = hasRestrictedUnlocked,
-                    strings = strings,
-                    onClick = onOpenRestrictedSettings
-                )
-                PermissionRow(strings.permUsage, hasUsagePerm, strings, onOpenUsage)
-                PermissionRow(
-                    title = if (isFa) "نمایش روی برنامه‌ها (نوار سرعت شناور رنگی)" else "Display Over Other Apps (Floating Speed Bar)",
-                    granted = hasOverlayPerm,
-                    strings = strings,
-                    onClick = onOpenOverlayPerm
-                )
-                PermissionRow(strings.permBattery, hasBatteryExemption, strings, onOpenBattery)
-                PermissionRow(
-                    title = if (isFa) "غیرفعال‌سازی توقف در زمان بیکاری" else "Disable Pause App When Unused",
-                    granted = hasKeepAlive,
-                    strings = strings,
-                    onClick = onOpenKeepAlive
-                )
-                PermissionRow(
-                    title = if (isFa) "شروع خودکار پس‌زمینه (شیائومی/هواوی)" else "Background Auto-Start (MIUI/EMUI)",
+                    title = strings.permAutoStart,
                     granted = true,
                     strings = strings,
                     onClick = onOpenAutoStart,
@@ -649,19 +672,22 @@ fun SettingsScreen(
                 )
                 PermissionRow(strings.permLocation, hasLocationPerm, strings, onRequestRuntimePerms)
                 PermissionRow(strings.permPhone, hasPhonePerm, strings, onRequestRuntimePerms)
-                PermissionRow(strings.permNotif, hasNotifPerm, strings, onOpenNotif)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    PermissionRow(strings.permNotif, hasNotifPerm, strings, onOpenNotif)
+                }
             }
         }
 
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "🔒 ${strings.securityNote}",
+                    text = strings.securityNote,
                     color = p.textSecondary,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
                 )
                 Text(
-                    text = if (isFa) "نسخه فعلی بیت‌رادار: \u200E$appVersionLabel" else "BitRadar Version: $appVersionLabel",
+                    text = "${strings.currentVersionPrefix} \u200E$appVersionLabel",
                     color = p.primary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
@@ -669,13 +695,14 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
 @Composable
 fun InitialSetupDialog(
     lang: AppLanguage,
+    strings: AppStrings,
     hasRestrictedUnlocked: Boolean,
     hasUsagePerm: Boolean,
     hasBatteryExemption: Boolean,
@@ -695,7 +722,7 @@ fun InitialSetupDialog(
         containerColor = p.bgMid,
         title = {
             Text(
-                text = if (isFa) "راه‌اندازی قدم‌به‌قدم دسترسی‌ها" else "Step-by-Step Permission Setup",
+                text = strings.setupTitle,
                 color = p.textPrimary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 16.sp
@@ -706,58 +733,54 @@ fun InitialSetupDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = if (isFa) {
-                        "\u200Fدر اندروید ۱۳ به بالا، ابتدا باید در گام اول قفل «تنظیمات محدودشده» را باز کنید تا کلید دسترسی آمار هسته و نمایش شناور برای شما روشن شود:"
-                    } else {
-                        "On Android 13+, first unlock 'Restricted Settings' in App Info so Usage Access and Floating Overlay toggles can be enabled:"
-                    },
-                    color = p.textSecondary,
-                    fontSize = 12.sp
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    SetupStepBox(
+                        stepTitle = strings.permRestricted,
+                        desc = if (isFa) {
+                            "\u200Fوارد اطلاعات برنامه شوید ← به انتهای پایین (یا سه‌نقطه بالا) بروید و «اجازه به تنظیمات محدودشده» را فعال کنید؛ سپس برگردید"
+                        } else {
+                            "Open App Info -> scroll to bottom (or top 3-dots) -> allow restricted settings, then return"
+                        },
+                        done = hasRestrictedUnlocked,
+                        btnText = strings.openSettings,
+                        doneText = strings.granted,
+                        onClick = onOpenRestrictedSettings
+                    )
+                }
 
-                SetupStepBox(
-                    stepTitle = if (isFa) "\u200F۱- باز کردن قفل تنظیمات محدودشده (پیش‌نیاز)" else "1. Unlock Restricted Settings (First Step)",
-                    desc = if (isFa) {
-                        "\u200Fوارد اطلاعات برنامه شوید ← به انتهای پایین (یا سه‌نقطه بالا) بروید و «اجازه به تنظیمات محدودشده» را فعال کنید؛ سپس برگردید و گام ۲ را بزنید"
-                    } else {
-                        "Open App Info -> scroll to bottom (or top 3-dots) -> tap 'Allow restricted settings', then return here"
-                    },
-                    done = hasRestrictedUnlocked,
-                    btnText = if (isFa) "باز کردن اطلاعات برنامه" else "Open App Info",
-                    doneText = if (isFa) "باز شد" else "Done",
-                    onClick = onOpenRestrictedSettings
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    SetupStepBox(
+                        stepTitle = strings.permUsage,
+                        desc = strings.noUsageAccess,
+                        done = hasUsagePerm,
+                        btnText = strings.grantPermission,
+                        doneText = strings.granted,
+                        onClick = onOpenUsage
+                    )
 
-                SetupStepBox(
-                    stepTitle = if (isFa) "\u200F۲- دسترسی به آمار دیتای هسته و برنامه‌ها" else "2. Usage Data Access",
-                    desc = if (isFa) "\u200Fبرای خواندن مصرف واقعی وای‌فای، دیتا، شمارنده دستی و تک‌تک برنامه‌ها" else "Required to query Android Core, manual counter & per-app traffic",
-                    done = hasUsagePerm,
-                    btnText = if (isFa) "فعال‌سازی آمار هسته" else "Enable Usage Access",
-                    doneText = if (isFa) "فعال شد" else "Done",
-                    onClick = onOpenUsage
-                )
+                    SetupStepBox(
+                        stepTitle = strings.permBattery,
+                        desc = if (isFa) "\u200Fگزینه بدون محدودیت را انتخاب کنید تا سیستم‌عامل برنامه را نبندد" else "Select 'No restrictions' for uninterrupted monitoring",
+                        done = hasBatteryExemption,
+                        btnText = strings.openSettings,
+                        doneText = strings.granted,
+                        onClick = onOpenBattery
+                    )
+                }
 
-                SetupStepBox(
-                    stepTitle = if (isFa) "\u200F۳- خروج از بهینه‌سازی مصرف باتری" else "3. Ignore Battery Optimization",
-                    desc = if (isFa) "\u200Fگزینه بدون محدودیت را انتخاب کنید تا سیستم‌عامل نمایشگر سرعت را نبندد" else "Select 'No restrictions' to prevent Android from killing the speed meter",
-                    done = hasBatteryExemption,
-                    btnText = if (isFa) "تنظیم باتری" else "Allow",
-                    doneText = if (isFa) "انجام شد" else "Done",
-                    onClick = onOpenBattery
-                )
-
-                SetupStepBox(
-                    stepTitle = if (isFa) "\u200F۴- عدم توقف برنامه در زمان بیکاری" else "4. Disable Pause When Unused",
-                    desc = if (isFa) "\u200Fگزینه توقف فعالیت در زمان بیکاری را خاموش و شروع خودکار را روشن کنید" else "Disable 'Pause app activity if unused' & allow background auto-start",
-                    done = hasKeepAlive,
-                    btnText = if (isFa) "تنظیم بیکاری" else "Configure",
-                    doneText = if (isFa) "فعال است" else "Done",
-                    onClick = onOpenKeepAlive
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    SetupStepBox(
+                        stepTitle = strings.permKeepAlive,
+                        desc = if (isFa) "\u200Fگزینه توقف در زمان بیکاری را خاموش کنید" else "Disable 'Pause app activity if unused'",
+                        done = hasKeepAlive,
+                        btnText = strings.openSettings,
+                        doneText = strings.granted,
+                        onClick = onOpenKeepAlive
+                    )
+                }
 
                 GlassButton(
-                    text = if (isFa) "تنظیمات شروع خودکار (شیائومی / هواوی)" else "Auto-Start Settings (Xiaomi / Huawei)",
+                    text = strings.permAutoStart,
                     onClick = onOpenAutoStart,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -765,7 +788,7 @@ fun InitialSetupDialog(
         },
         confirmButton = {
             GlassButton(
-                text = if (isFa) "تایید و ورود به برنامه" else "Done & Continue",
+                text = strings.doneContinue,
                 onClick = onDismiss,
                 isPrimary = true
             )
@@ -776,6 +799,7 @@ fun InitialSetupDialog(
 @Composable
 fun UserGuideDialog(
     lang: AppLanguage,
+    strings: AppStrings,
     onDismiss: () -> Unit
 ) {
     val p = LocalGlassPalette.current
@@ -783,21 +807,19 @@ fun UserGuideDialog(
 
     val sections = if (isFa) {
         listOf(
-            "\u200F۱- تب هسته و شمارنده دستی با گراف ۶۰ ثانیه‌ای" to "\u200Fدر هر دو بخش هسته و شمارنده دستی، گراف ضربانی ۱ دقیقه‌ای با محور زمان و مقیاس سرعت فعال است. شمارنده دستی مستقیماً به شمارنده سخت‌افزاری هسته متصل است و حتی وقتی هر دو نوار سرعت بالای صفحه خاموش باشند، از ثانیه صفر و بدون خطای فیلترشکن کار می‌کند.",
-            "\u200F۲- مصرف فوق‌بهینه باتری (صفر بیدارباش در خاموشی صفحه)" to "\u200Fهنگام خاموشی صفحه، سرویس به‌طور کامل می‌خوابد و هیچ باری روی پردازنده و باتری ندارد؛ به محض روشن شدن صفحه، کل مصرف زمان خاموشی به‌دقت از هسته خوانده و ثبت می‌شود.",
-            "\u200F۳- تب برنامه‌ها با رصد زنده" to "\u200Fمصرف تک‌تک اپلیکیشن‌ها به‌صورت زنده به‌روزرسانی می‌شود و برنامه‌های فعال در لحظه با سرعت لحظه‌ای مشخص می‌شوند.",
-            "\u200F۴- تب تست سرعت با نمایش آی‌پی و درجه رنگی آنالوگ" to "\u200Fبا دکمه بالای صفحه یا شروع تست، آی‌پی، کشور، شهر و پرچم نمایش داده می‌شود. هنگام تست دانلود درجه به رنگ سبز و هنگام تست آپلود به رنگ نارنجی (با عقربه مشکی) درمی‌آید.",
-            "\u200F۵- تب رادار: وای‌فای متصل، وای‌فای‌های اطراف و آنتن دو سیم‌کارت" to "\u200Fامکان اسکن شبکه‌های وای‌فای اطراف (نام، مک‌آدرس، کانال، پهنای باند، نسل وای‌فای، پروتکل رمزنگاری و خلوت‌ترین کانال پیشنهادی) همراه با آنتن دو سیم‌کارت.",
-            "\u200F۶- امنیت و حریم خصوصی" to "\u200Fتمامی آمارها صددرصد روی گوشی شما می‌مانند و هیچ داده‌ای به هیچ سروری ارسال نمی‌شود."
+            "\u200F۱- دکمه‌های خروج کامل و حالت هیبریدی فوق‌کم‌مصرف" to "\u200Fدر بالای تب‌های هسته، شمارنده و برنامه‌ها دو دکمه روی هم قرار دارند: دکمه بالایی با نماد پاور برنامه و تمام سرویس‌ها را به‌طور کامل می‌بندد؛ دکمه پایینی برنامه را به حالت هیبریدی پس‌زمینه می‌برد که با حداقل مصرف باتری فقط مصرف هسته و شمارنده دستی را رصد کرده و بقیه بخش‌ها را به خواب می‌برد.",
+            "\u200F۲- تب هسته و شمارنده دستی با گراف ۶۰ ثانیه‌ای" to "\u200Fدر هر دو بخش هسته و شمارنده دستی، آمار مستقیماً از کارت شبکه فیزیکی هسته و بدون خطای فیلترشکن و بدون نوسان ثبت می‌شود.",
+            "\u200F۳- تست سرعت با نمایش آی‌پی و درجه رنگی آنالوگ" to "\u200Fبا دکمه بالای کارت تست سرعت یا شروع تست، آی‌پی، کشور، شهر و پرچم شما نمایش داده می‌شود. هنگام دانلود درجه سبز و هنگام آپلود نارنجی با عقربه مشکی خواهد بود.",
+            "\u200F۴- رادار هوشمند خواب‌رو" to "\u200Fبخش جستجوی وای‌فای و آنتن موبایل تا زمان ورود به تب رادار کاملاً در خواب است و با خروج از تب بلافاصله غیرفعال می‌شود تا هیچ مصرف باتری اضافه نداشته باشد.",
+            "\u200F۵- پشتیبانی از ۸ زبان و حریم خصوصی کامل" to "\u200Fتمامی داده‌ها صددرصد روی گوشی شما می‌مانند و در بخش تنظیمات می‌توانید میان ۸ زبان جابه‌جا شوید."
         )
     } else {
         listOf(
-            "1. Core & Manual Tabs with 60s Pulse Graph" to "Both tabs feature a 60-second ECG pulse chart. Manual Counter is backed directly by Android kernel counters so it works from second 0 even with both top speed meters turned off.",
-            "2. Zero-Wakeup Battery Optimization" to "When the screen turns off, the service suspends completely with 0% CPU wakeups and syncs exact kernel bytes the instant the screen turns back on.",
-            "3. Real-Time Per-App Usage" to "Live per-app usage updates highlighting actively transferring apps.",
-            "4. Speed Test with IP/Location/Flag & Dynamic Analog Dial" to "Tap the top IP button or Start Test to see your IP, country, city, and flag. The analog dial turns green for Download and orange for Upload with a crisp black needle.",
-            "5. Radar: Wi-Fi Sonar, Nearby Wi-Fi Scanner & Dual-SIM" to "Scans nearby Wi-Fi channels, security protocols, and standards alongside Dual-SIM metrics.",
-            "6. Privacy & Security" to "100% offline local storage with zero tracking."
+            "1. Full Exit & Hybrid Low-Power Buttons" to "Core, Counter, and Apps headers feature two stacked buttons: the top Power button exits completely, while the bottom Hybrid button sends the app to ultra-low-power background mode tracking only Core & Manual usage.",
+            "2. Kernel-Exact Core & Manual Counters" to "Both counters read directly from physical network counters with automatic VPN deduplication and zero bounce.",
+            "3. Analog Speed Test with IP & Location" to "Tap the IP bar or Start Test to view your IP, country, city, and flag. The analog dial turns green for Download and orange for Upload with a black needle.",
+            "4. Auto-Sleeping Wi-Fi & Cellular Radar" to "The Radar engine stays completely dormant until you open the Radar tab and sleeps immediately when you leave it.",
+            "5. 8 Languages & 100% Offline Privacy" to "Switch among English, Persian, Arabic, Hindi, Chinese, French, German, and Spanish in Settings. All data stays strictly on your device."
         )
     }
 
@@ -806,7 +828,7 @@ fun UserGuideDialog(
         containerColor = p.bgMid,
         title = {
             Text(
-                text = if (isFa) "راهنمای جامع بیت‌رادار" else "BitRadar Complete Guide",
+                text = strings.guideTitle,
                 color = p.textPrimary,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 17.sp
@@ -826,7 +848,7 @@ fun UserGuideDialog(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(text = title, color = p.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(text = title, color = p.primary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         Text(text = body, color = p.textSecondary, fontSize = 11.5.sp, lineHeight = 18.sp)
                     }
                 }
@@ -834,7 +856,7 @@ fun UserGuideDialog(
         },
         confirmButton = {
             GlassButton(
-                text = if (isFa) "متوجه شدم" else "Got it",
+                text = strings.gotIt,
                 onClick = onDismiss,
                 isPrimary = true
             )
@@ -856,8 +878,8 @@ private fun SettingSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(text = title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(text = subtitle, color = p.textSecondary, fontSize = 11.sp)
+            Text(text = title, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(text = subtitle, color = p.textSecondary, fontSize = 10.5.sp, lineHeight = 14.sp)
         }
         Switch(
             checked = checked,
@@ -882,14 +904,14 @@ private fun PermissionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(p.glassSurface)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 9.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(text = title, color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(text = title, color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(2.dp))
             GlassBadge(
                 text = if (granted) strings.granted else strings.required,
@@ -917,9 +939,9 @@ private fun SetupStepBox(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(p.glassSurface)
-            .border(1.dp, if (done) p.success.copy(alpha = 0.6f) else p.warning.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .border(1.dp, if (done) p.success.copy(alpha = 0.6f) else p.warning.copy(alpha = 0.6f), RoundedCornerShape(13.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -928,10 +950,10 @@ private fun SetupStepBox(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = stepTitle, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(text = stepTitle, color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             GlassBadge(text = if (done) doneText else "!", color = if (done) p.success else p.warning)
         }
-        Text(text = desc, color = p.textSecondary, fontSize = 11.sp)
+        Text(text = desc, color = p.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
         if (!done) {
             GlassButton(text = btnText, onClick = onClick, isPrimary = true, modifier = Modifier.fillMaxWidth())
         }
