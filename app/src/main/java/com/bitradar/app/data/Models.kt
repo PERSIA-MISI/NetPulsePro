@@ -1,7 +1,20 @@
-// BitRadar v2.2
+// BitRadar v2.5
 package com.bitradar.app.data
 
-enum class AppLanguage { FA, EN }
+enum class AppLanguage { EN, FA, AR, HI, ZH, FR, DE, ES }
+
+fun AppLanguage.isRtl(): Boolean = this == AppLanguage.FA || this == AppLanguage.AR
+
+fun AppLanguage.nativeChipLabel(): String = when (this) {
+    AppLanguage.EN -> "English"
+    AppLanguage.FA -> "فارسی"
+    AppLanguage.AR -> "العربية"
+    AppLanguage.HI -> "हिन्दी"
+    AppLanguage.ZH -> "中文"
+    AppLanguage.FR -> "Français"
+    AppLanguage.DE -> "Deutsch"
+    AppLanguage.ES -> "Español"
+}
 
 enum class ThemeStyle { NEON_GLASS, CRYSTAL_MINIMAL }
 
