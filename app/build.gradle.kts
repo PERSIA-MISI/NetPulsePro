@@ -12,9 +12,9 @@ android {
         applicationId = "com.bitradar.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.4"
-        resourceConfigurations += listOf("en", "fa")
+        versionCode = 15
+        versionName = "2.5"
+        resourceConfigurations += listOf("en", "fa", "ar", "hi", "zh", "fr", "de", "es")
     }
 
     signingConfigs {
