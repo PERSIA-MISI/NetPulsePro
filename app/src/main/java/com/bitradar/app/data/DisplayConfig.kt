@@ -1,4 +1,4 @@
-// BitRadar v2.4
+// BitRadar v2.5
 package com.bitradar.app.data
 
 import android.content.Context
@@ -46,17 +46,30 @@ enum class WidgetCoreScope {
 
 class DisplayConfigManager(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val appCtx = context.applicationContext
+    private val prefs = appCtx.getSharedPreferences(
         "bitradar_display_config",
         Context.MODE_PRIVATE
     )
 
+    private val density: Float
+        get() = appCtx.resources.displayMetrics.density.coerceAtLeast(1f)
+
+    private val screenWidthPx: Int
+        get() = appCtx.resources.displayMetrics.widthPixels.coerceAtLeast(480)
+
+    private val defaultRightXPx: Int
+        get() = (70f * density).toInt().coerceIn(36, (screenWidthPx * 0.45f).toInt())
+
+    private val defaultTopYPx: Int
+        get() = (2f * density).toInt().coerceIn(0, 18)
+
     init {
-        if (prefs.getInt("overlay_pos_ver", 0) < 2) {
+        if (prefs.getInt("overlay_pos_ver", 0) < 3) {
             prefs.edit()
-                .putInt("overlay_pos_ver", 2)
-                .putInt("overlay_right_x", DEFAULT_OVERLAY_RIGHT_X)
-                .putInt("overlay_top_y", DEFAULT_OVERLAY_TOP_Y)
+                .putInt("overlay_pos_ver", 3)
+                .putInt("overlay_right_x", defaultRightXPx)
+                .putInt("overlay_top_y", defaultTopYPx)
                 .apply()
         }
     }
@@ -69,11 +82,15 @@ class DisplayConfigManager(context: Context) {
         get() = prefs.getBoolean("pending_status_bar_enable", false)
         set(value) = prefs.edit().putBoolean("pending_status_bar_enable", value).apply()
 
+    // حالت هیبریدی فوق‌کم‌مصرف پس‌زمینه (فقط رصد هسته و شمارنده دستی؛ بقیه بخش‌ها در خواب مطلق)
+    var hybridModeActive: Boolean
+        get() = prefs.getBoolean("hybrid_mode_active", false)
+        set(value) = prefs.edit().putBoolean("hybrid_mode_active", value).apply()
+
     var v23DefaultsInitialized: Boolean
         get() = prefs.getBoolean("v23_defaults_init", false)
         set(value) = prefs.edit().putBoolean("v23_defaults_init", value).apply()
 
-    // مبنای دقیق هسته اندروید برای شمارنده دستی (بدون نیاز به تخمین و بدون هیچ نوسان کم و زیاد)
     var manualBaseWifiAnchorMs: Long
         get() = prefs.getLong("m_base_wifi_anchor", 0L)
         set(value) = prefs.edit().putLong("m_base_wifi_anchor", value).apply()
@@ -160,21 +177,29 @@ class DisplayConfigManager(context: Context) {
         }.getOrDefault(FloatingSpeedSize.FACTORY)
         set(value) = prefs.edit().putString("floating_size", value.name).apply()
 
+    fun maxOverlayRightX(): Int = (screenWidthPx - (52f * density).toInt()).coerceAtLeast(200)
+    fun maxOverlayTopY(): Int = (180f * density).toInt().coerceAtLeast(240)
+
     var floatingRightX: Int
-        get() = prefs.getInt("overlay_right_x", DEFAULT_OVERLAY_RIGHT_X)
-        set(value) = prefs.edit().putInt("overlay_right_x", value.coerceIn(0, 900)).apply()
+        get() = prefs.getInt("overlay_right_x", defaultRightXPx).coerceIn(0, maxOverlayRightX())
+        set(value) = prefs.edit().putInt("overlay_right_x", value.coerceIn(0, maxOverlayRightX())).apply()
 
     var floatingTopY: Int
-        get() = prefs.getInt("overlay_top_y", DEFAULT_OVERLAY_TOP_Y)
-        set(value) = prefs.edit().putInt("overlay_top_y", value.coerceIn(0, 450)).apply()
+        get() = prefs.getInt("overlay_top_y", defaultTopYPx).coerceIn(0, maxOverlayTopY())
+        set(value) = prefs.edit().putInt("overlay_top_y", value.coerceIn(0, maxOverlayTopY())).apply()
 
     var autoShiftNearCamera: Boolean
         get() = prefs.getBoolean("auto_shift_near_camera", true)
         set(value) = prefs.edit().putBoolean("auto_shift_near_camera", value).apply()
 
     fun resetFloatingToClockSide() {
-        floatingRightX = DEFAULT_OVERLAY_RIGHT_X
-        floatingTopY = DEFAULT_OVERLAY_TOP_Y
+        floatingRightX = defaultRightXPx
+        floatingTopY = defaultTopYPx
+    }
+
+    fun setFloatingBelowClock() {
+        floatingRightX = (54f * density).toInt().coerceIn(20, maxOverlayRightX())
+        floatingTopY = (30f * density).toInt().coerceIn(24, maxOverlayTopY())
     }
 
     var autoVpnWifiRxRatio: Float
@@ -242,11 +267,6 @@ class DisplayConfigManager(context: Context) {
         const val DEFAULT_OVERLAY_RIGHT_X = 225
         const val DEFAULT_OVERLAY_TOP_Y = 8
 
-        /**
-         * فرمت بهینه‌شده برای کاهش ۹۰ درصدی بازرسمی‌های بی‌مورد ناشی از نویز ۰.۱ کیلوبایت فیلترشکن:
-         * - برای واحد کیلوبایت و کیلوبیت، عدد صحیح نمایش داده می‌شود (زیر ۵۱۲ بایت = ۰) تا در حالت بیکاری هیچ آیکون و اعلانی بازسازی نشود.
-         * - به محض عبور از ۱۰۲۴ کیلوبایت (۱ مگابایت) فوراً با یک رقم اعشار به «م بایت» تبدیل می‌گردد.
-         */
         fun formatSpeedNumberAndUnit(
             bps: Long,
             unit: DisplayUnit,
@@ -298,62 +318,329 @@ class DisplayConfigManager(context: Context) {
                     else -> "0"
                 }
             } else {
-                // حذف نویز زیر ۰.۵ کیلوبایت/کیلوبیت برای جلوگیری از بازرسمی مداوم در بیکاری
                 if (v < 0.5) "0" else v.roundToLong().toString()
             }
             return Pair(numStr, if (isFa) faUnit else enUnit)
         }
 
-        fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String {
-            val fa = lang == AppLanguage.FA
-            return when (mode) {
-                StatusBarSpeedMode.TOTAL_FACTORY -> if (fa) "\u200Fمجموع (درشت مثل فابریک)" else "Total (Factory Size)"
-                StatusBarSpeedMode.BOTH -> if (fa) "\u200Fدانلود و آپلود با هم" else "Download + Upload"
-                StatusBarSpeedMode.DOWNLOAD_ONLY -> if (fa) "\u200Fفقط دانلود (درشت)" else "Download Only (Large)"
-                StatusBarSpeedMode.UPLOAD_ONLY -> if (fa) "\u200Fفقط آپلود (درشت)" else "Upload Only (Large)"
+        fun unitLabel(unit: DisplayUnit, lang: AppLanguage): String = when (lang) {
+            AppLanguage.FA -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "خودکار (بایت)"
+                DisplayUnit.AUTO_BIT -> "خودکار (بیت)"
+                DisplayUnit.KILOBIT -> "کیلوبیت (Kb)"
+                DisplayUnit.KILOBYTE -> "کیلوبایت (KB)"
+                DisplayUnit.MEGABIT -> "مگابیت (Mb)"
+                DisplayUnit.MEGABYTE -> "مگابایت (MB)"
+                DisplayUnit.GIGABIT -> "گیگابیت (Gb)"
+                DisplayUnit.GIGABYTE -> "گیگابایت (GB)"
+            }
+            AppLanguage.AR -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "تلقائي (بايت)"
+                DisplayUnit.AUTO_BIT -> "تلقائي (بت)"
+                DisplayUnit.KILOBIT -> "كيلوبت (Kb)"
+                DisplayUnit.KILOBYTE -> "كيلوبايت (KB)"
+                DisplayUnit.MEGABIT -> "ميجابت (Mb)"
+                DisplayUnit.MEGABYTE -> "ميجابايت (MB)"
+                DisplayUnit.GIGABIT -> "جيجابت (Gb)"
+                DisplayUnit.GIGABYTE -> "جيجابايت (GB)"
+            }
+            AppLanguage.ZH -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "自动 (字节)"
+                DisplayUnit.AUTO_BIT -> "自动 (比特)"
+                DisplayUnit.KILOBIT -> "千比特 (Kb)"
+                DisplayUnit.KILOBYTE -> "千字节 (KB)"
+                DisplayUnit.MEGABIT -> "兆比特 (Mb)"
+                DisplayUnit.MEGABYTE -> "兆字节 (MB)"
+                DisplayUnit.GIGABIT -> "吉比特 (Gb)"
+                DisplayUnit.GIGABYTE -> "吉字节 (GB)"
+            }
+            AppLanguage.HI -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "ऑटो (बाइट)"
+                DisplayUnit.AUTO_BIT -> "ऑटो (बिट)"
+                DisplayUnit.KILOBIT -> "किलोबिट (Kb)"
+                DisplayUnit.KILOBYTE -> "किलोबाइट (KB)"
+                DisplayUnit.MEGABIT -> "मेगाबिट (Mb)"
+                DisplayUnit.MEGABYTE -> "मेगाबाइट (MB)"
+                DisplayUnit.GIGABIT -> "गीगाबिट (Gb)"
+                DisplayUnit.GIGABYTE -> "गीगाबाइट (GB)"
+            }
+            AppLanguage.FR -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "Auto (Octet)"
+                DisplayUnit.AUTO_BIT -> "Auto (Bit)"
+                DisplayUnit.KILOBIT -> "Kb"
+                DisplayUnit.KILOBYTE -> "Ko (KB)"
+                DisplayUnit.MEGABIT -> "Mb"
+                DisplayUnit.MEGABYTE -> "Mo (MB)"
+                DisplayUnit.GIGABIT -> "Gb"
+                DisplayUnit.GIGABYTE -> "Go (GB)"
+            }
+            AppLanguage.DE -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "Auto (Byte)"
+                DisplayUnit.AUTO_BIT -> "Auto (Bit)"
+                DisplayUnit.KILOBIT -> "Kilobit (Kb)"
+                DisplayUnit.KILOBYTE -> "Kilobyte (KB)"
+                DisplayUnit.MEGABIT -> "Megabit (Mb)"
+                DisplayUnit.MEGABYTE -> "Megabyte (MB)"
+                DisplayUnit.GIGABIT -> "Gigabit (Gb)"
+                DisplayUnit.GIGABYTE -> "Gigabyte (GB)"
+            }
+            AppLanguage.ES -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "Auto (Byte)"
+                DisplayUnit.AUTO_BIT -> "Auto (Bit)"
+                DisplayUnit.KILOBIT -> "Kilobit (Kb)"
+                DisplayUnit.KILOBYTE -> "Kilobyte (KB)"
+                DisplayUnit.MEGABIT -> "Megabit (Mb)"
+                DisplayUnit.MEGABYTE -> "Megabyte (MB)"
+                DisplayUnit.GIGABIT -> "Gigabit (Gb)"
+                DisplayUnit.GIGABYTE -> "Gigabyte (GB)"
+            }
+            AppLanguage.EN -> when (unit) {
+                DisplayUnit.AUTO_BYTE -> "Auto (Byte)"
+                DisplayUnit.AUTO_BIT -> "Auto (Bit)"
+                DisplayUnit.KILOBIT -> "Kilobit (Kb)"
+                DisplayUnit.KILOBYTE -> "Kilobyte (KB)"
+                DisplayUnit.MEGABIT -> "Megabit (Mb)"
+                DisplayUnit.MEGABYTE -> "Megabyte (MB)"
+                DisplayUnit.GIGABIT -> "Gigabit (Gb)"
+                DisplayUnit.GIGABYTE -> "Gigabyte (GB)"
             }
         }
 
-        fun colorLabel(color: StatusBarColor, lang: AppLanguage): String {
-            val fa = lang == AppLanguage.FA
-            return when (color) {
-                StatusBarColor.WHITE -> if (fa) "سفید" else "White"
-                StatusBarColor.YELLOW -> if (fa) "زرد" else "Yellow"
-                StatusBarColor.RED -> if (fa) "قرمز" else "Red"
-                StatusBarColor.BLUE -> if (fa) "آبی" else "Blue"
+        fun modeLabel(mode: StatusBarSpeedMode, lang: AppLanguage): String = when (lang) {
+            AppLanguage.FA -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "مجموع (فابریک)"
+                StatusBarSpeedMode.BOTH -> "دانلود و آپلود"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "فقط دانلود"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "فقط آپلود"
+            }
+            AppLanguage.AR -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "الإجمالي (كبير)"
+                StatusBarSpeedMode.BOTH -> "تنزيل + رفع"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "تنزيل فقط"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "رفع فقط"
+            }
+            AppLanguage.ZH -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "总网速 (大字)"
+                StatusBarSpeedMode.BOTH -> "下载 + 上传"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "仅下载"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "仅上传"
+            }
+            AppLanguage.HI -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "कुल (बड़ा)"
+                StatusBarSpeedMode.BOTH -> "डाउन + अप"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "केवल डाउनलोड"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "केवल अपलोड"
+            }
+            AppLanguage.FR -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "Total (Grand)"
+                StatusBarSpeedMode.BOTH -> "Téléch. + Envoi"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "Téléch. seul"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "Envoi seul"
+            }
+            AppLanguage.DE -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "Gesamt (Groß)"
+                StatusBarSpeedMode.BOTH -> "Down + Up"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "Nur Down"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "Nur Up"
+            }
+            AppLanguage.ES -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "Total (Grande)"
+                StatusBarSpeedMode.BOTH -> "Bajada + Subida"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "Solo bajada"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "Solo subida"
+            }
+            AppLanguage.EN -> when (mode) {
+                StatusBarSpeedMode.TOTAL_FACTORY -> "Total (Large)"
+                StatusBarSpeedMode.BOTH -> "Down + Up"
+                StatusBarSpeedMode.DOWNLOAD_ONLY -> "Download Only"
+                StatusBarSpeedMode.UPLOAD_ONLY -> "Upload Only"
             }
         }
 
-        fun floatingSizeLabel(size: FloatingSpeedSize, lang: AppLanguage): String {
-            val fa = lang == AppLanguage.FA
-            return when (size) {
-                FloatingSpeedSize.FACTORY -> if (fa) "فابریک" else "Compact"
-                FloatingSpeedSize.MEDIUM -> if (fa) "متوسط" else "Medium"
-                FloatingSpeedSize.LARGE -> if (fa) "درشت" else "Large"
-                FloatingSpeedSize.XLARGE -> if (fa) "خیلی درشت" else "Extra Large"
+        fun colorLabel(color: StatusBarColor, lang: AppLanguage): String = when (lang) {
+            AppLanguage.FA -> when (color) {
+                StatusBarColor.WHITE -> "سفید"
+                StatusBarColor.YELLOW -> "زرد"
+                StatusBarColor.RED -> "قرمز"
+                StatusBarColor.BLUE -> "آبی"
+            }
+            AppLanguage.AR -> when (color) {
+                StatusBarColor.WHITE -> "أبيض"
+                StatusBarColor.YELLOW -> "أصفر"
+                StatusBarColor.RED -> "أحمر"
+                StatusBarColor.BLUE -> "أزرق"
+            }
+            AppLanguage.ZH -> when (color) {
+                StatusBarColor.WHITE -> "白色"
+                StatusBarColor.YELLOW -> "黄色"
+                StatusBarColor.RED -> "红色"
+                StatusBarColor.BLUE -> "蓝色"
+            }
+            AppLanguage.HI -> when (color) {
+                StatusBarColor.WHITE -> "सफ़ेद"
+                StatusBarColor.YELLOW -> "पीला"
+                StatusBarColor.RED -> "लाल"
+                StatusBarColor.BLUE -> "नीला"
+            }
+            AppLanguage.FR -> when (color) {
+                StatusBarColor.WHITE -> "Blanc"
+                StatusBarColor.YELLOW -> "Jaune"
+                StatusBarColor.RED -> "Rouge"
+                StatusBarColor.BLUE -> "Bleu"
+            }
+            AppLanguage.DE -> when (color) {
+                StatusBarColor.WHITE -> "Weiß"
+                StatusBarColor.YELLOW -> "Gelb"
+                StatusBarColor.RED -> "Rot"
+                StatusBarColor.BLUE -> "Blau"
+            }
+            AppLanguage.ES -> when (color) {
+                StatusBarColor.WHITE -> "Blanco"
+                StatusBarColor.YELLOW -> "Amarillo"
+                StatusBarColor.RED -> "Rojo"
+                StatusBarColor.BLUE -> "Azul"
+            }
+            AppLanguage.EN -> when (color) {
+                StatusBarColor.WHITE -> "White"
+                StatusBarColor.YELLOW -> "Yellow"
+                StatusBarColor.RED -> "Red"
+                StatusBarColor.BLUE -> "Blue"
             }
         }
 
-        fun intervalLabel(interval: RefreshInterval, lang: AppLanguage): String {
-            val fa = lang == AppLanguage.FA
-            return when (interval) {
-                RefreshInterval.INSTANT_1S -> if (fa) "\u200Fآنی (۱ ثانیه)" else "Instant (1s)"
-                RefreshInterval.SEC_2 -> if (fa) "\u200Fبهینه (۲ ثانیه)" else "Balanced (2s)"
-                RefreshInterval.SEC_3 -> if (fa) "\u200F۳ ثانیه" else "3 Seconds"
-                RefreshInterval.SEC_5 -> if (fa) "\u200F۵ ثانیه" else "5 Seconds"
-                RefreshInterval.SEC_30 -> if (fa) "\u200F۳۰ ثانیه" else "30 Seconds"
-                RefreshInterval.MIN_1 -> if (fa) "\u200F۱ دقیقه" else "1 Minute"
-                RefreshInterval.MIN_5 -> if (fa) "\u200F۵ دقیقه" else "5 Minutes"
+        fun floatingSizeLabel(size: FloatingSpeedSize, lang: AppLanguage): String = when (lang) {
+            AppLanguage.FA -> when (size) {
+                FloatingSpeedSize.FACTORY -> "فابریک"
+                FloatingSpeedSize.MEDIUM -> "متوسط"
+                FloatingSpeedSize.LARGE -> "درشت"
+                FloatingSpeedSize.XLARGE -> "خیلی درشت"
+            }
+            AppLanguage.AR -> when (size) {
+                FloatingSpeedSize.FACTORY -> "صغير"
+                FloatingSpeedSize.MEDIUM -> "متوسط"
+                FloatingSpeedSize.LARGE -> "كبير"
+                FloatingSpeedSize.XLARGE -> "كبير جداً"
+            }
+            AppLanguage.ZH -> when (size) {
+                FloatingSpeedSize.FACTORY -> "标准"
+                FloatingSpeedSize.MEDIUM -> "中等"
+                FloatingSpeedSize.LARGE -> "大号"
+                FloatingSpeedSize.XLARGE -> "特大"
+            }
+            AppLanguage.HI -> when (size) {
+                FloatingSpeedSize.FACTORY -> "छोटा"
+                FloatingSpeedSize.MEDIUM -> "मध्यम"
+                FloatingSpeedSize.LARGE -> "बड़ा"
+                FloatingSpeedSize.XLARGE -> "बहुत बड़ा"
+            }
+            AppLanguage.FR -> when (size) {
+                FloatingSpeedSize.FACTORY -> "Compact"
+                FloatingSpeedSize.MEDIUM -> "Moyen"
+                FloatingSpeedSize.LARGE -> "Grand"
+                FloatingSpeedSize.XLARGE -> "Très grand"
+            }
+            AppLanguage.DE -> when (size) {
+                FloatingSpeedSize.FACTORY -> "Klein"
+                FloatingSpeedSize.MEDIUM -> "Mittel"
+                FloatingSpeedSize.LARGE -> "Groß"
+                FloatingSpeedSize.XLARGE -> "Sehr groß"
+            }
+            AppLanguage.ES -> when (size) {
+                FloatingSpeedSize.FACTORY -> "Compacto"
+                FloatingSpeedSize.MEDIUM -> "Medio"
+                FloatingSpeedSize.LARGE -> "Grande"
+                FloatingSpeedSize.XLARGE -> "Extra"
+            }
+            AppLanguage.EN -> when (size) {
+                FloatingSpeedSize.FACTORY -> "Compact"
+                FloatingSpeedSize.MEDIUM -> "Medium"
+                FloatingSpeedSize.LARGE -> "Large"
+                FloatingSpeedSize.XLARGE -> "XL"
+            }
+        }
+
+        fun intervalLabel(interval: RefreshInterval, lang: AppLanguage): String = when (lang) {
+            AppLanguage.FA -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "آنی (۱ ث)"
+                RefreshInterval.SEC_2 -> "بهینه (۲ ث)"
+                RefreshInterval.SEC_3 -> "۳ ثانیه"
+                RefreshInterval.SEC_5 -> "۵ ثانیه"
+                RefreshInterval.SEC_30 -> "۳۰ ثانیه"
+                RefreshInterval.MIN_1 -> "۱ دقیقه"
+                RefreshInterval.MIN_5 -> "۵ دقیقه"
+            }
+            AppLanguage.AR -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "فوري (1ث)"
+                RefreshInterval.SEC_2 -> "متوازن (2ث)"
+                RefreshInterval.SEC_3 -> "3 ثوانٍ"
+                RefreshInterval.SEC_5 -> "5 ثوانٍ"
+                RefreshInterval.SEC_30 -> "30 ثانية"
+                RefreshInterval.MIN_1 -> "دقيقة"
+                RefreshInterval.MIN_5 -> "5 دقائق"
+            }
+            AppLanguage.ZH -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "实时 (1秒)"
+                RefreshInterval.SEC_2 -> "省电 (2秒)"
+                RefreshInterval.SEC_3 -> "3 秒"
+                RefreshInterval.SEC_5 -> "5 秒"
+                RefreshInterval.SEC_30 -> "30 秒"
+                RefreshInterval.MIN_1 -> "1 分钟"
+                RefreshInterval.MIN_5 -> "5 分钟"
+            }
+            AppLanguage.HI -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "1 सेकंड"
+                RefreshInterval.SEC_2 -> "2 सेकंड"
+                RefreshInterval.SEC_3 -> "3 सेकंड"
+                RefreshInterval.SEC_5 -> "5 सेकंड"
+                RefreshInterval.SEC_30 -> "30 सेकंड"
+                RefreshInterval.MIN_1 -> "1 मिनट"
+                RefreshInterval.MIN_5 -> "5 मिनट"
+            }
+            AppLanguage.FR -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "1 s"
+                RefreshInterval.SEC_2 -> "Éco (2 s)"
+                RefreshInterval.SEC_3 -> "3 s"
+                RefreshInterval.SEC_5 -> "5 s"
+                RefreshInterval.SEC_30 -> "30 s"
+                RefreshInterval.MIN_1 -> "1 min"
+                RefreshInterval.MIN_5 -> "5 min"
+            }
+            AppLanguage.DE -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "1 Sek."
+                RefreshInterval.SEC_2 -> "Öko (2s)"
+                RefreshInterval.SEC_3 -> "3 Sek."
+                RefreshInterval.SEC_5 -> "5 Sek."
+                RefreshInterval.SEC_30 -> "30 Sek."
+                RefreshInterval.MIN_1 -> "1 Min."
+                RefreshInterval.MIN_5 -> "5 Min."
+            }
+            AppLanguage.ES -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "1 s"
+                RefreshInterval.SEC_2 -> "Eco (2 s)"
+                RefreshInterval.SEC_3 -> "3 s"
+                RefreshInterval.SEC_5 -> "5 s"
+                RefreshInterval.SEC_30 -> "30 s"
+                RefreshInterval.MIN_1 -> "1 min"
+                RefreshInterval.MIN_5 -> "5 min"
+            }
+            AppLanguage.EN -> when (interval) {
+                RefreshInterval.INSTANT_1S -> "1s"
+                RefreshInterval.SEC_2 -> "Eco (2s)"
+                RefreshInterval.SEC_3 -> "3s"
+                RefreshInterval.SEC_5 -> "5s"
+                RefreshInterval.SEC_30 -> "30s"
+                RefreshInterval.MIN_1 -> "1m"
+                RefreshInterval.MIN_5 -> "5m"
             }
         }
 
         fun widgetScopeLabel(scope: WidgetCoreScope, lang: AppLanguage): String {
-            val fa = lang == AppLanguage.FA
+            val s = getAppStrings(lang)
             return when (scope) {
-                WidgetCoreScope.HOURLY -> if (fa) "ساعتی" else "Hourly"
-                WidgetCoreScope.DAILY -> if (fa) "روزانه" else "Daily"
-                WidgetCoreScope.WEEKLY -> if (fa) "هفتگی" else "Weekly"
-                WidgetCoreScope.MONTHLY -> if (fa) "ماهانه" else "Monthly"
+                WidgetCoreScope.HOURLY -> s.hourly
+                WidgetCoreScope.DAILY -> s.todayMidnight.substringBefore(" ")
+                WidgetCoreScope.WEEKLY -> s.weekly
+                WidgetCoreScope.MONTHLY -> s.monthly
             }
         }
     }
