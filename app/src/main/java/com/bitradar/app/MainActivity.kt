@@ -1,4 +1,4 @@
-// BitRadar v2.4
+// BitRadar v2.5
 package com.bitradar.app
 
 import android.Manifest
@@ -10,9 +10,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,10 +22,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -39,10 +44,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.core.CoreTrafficEngine
@@ -66,6 +79,7 @@ import com.bitradar.app.data.TimeRange
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.UserIpInfo
 import com.bitradar.app.data.getAppStrings
+import com.bitradar.app.data.isRtl
 import com.bitradar.app.service.TrafficMonitorService
 import com.bitradar.app.ui.screens.AppsUsageScreen
 import com.bitradar.app.ui.screens.CoreMonitorScreen
@@ -85,6 +99,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
 
@@ -94,7 +111,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var coreEngine: CoreTrafficEngine
     private lateinit var speedEngine: SpeedTestEngine
 
-    // ساخت تنبل موتور رادار: تا زمانی که کاربر وارد تب رادار نشود، حتی ساخته هم نمی‌شود (صفر مصرف حافظه و باتری)
     private var lazyRadarEngine: SignalRadarEngine? = null
 
     private fun obtainRadarEngine(): SignalRadarEngine {
@@ -147,6 +163,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // با باز شدن مستقیم برنامه، حالت هیبریدی به حالت عادی برمی‌گردد
+        displayConfig.hybridModeActive = false
         coreEngine.ensureManualKernelBaseline()
         TrafficMonitorService.syncServiceLifecycle(this)
 
@@ -156,6 +174,7 @@ class MainActivity : ComponentActivity() {
                 isAppForeground = isAppForeground,
                 prefs = prefs,
                 displayConfig = displayConfig,
+                db = db,
                 coreEngine = coreEngine,
                 speedEngine = speedEngine,
                 obtainRadarEngine = { obtainRadarEngine() },
@@ -167,9 +186,30 @@ class MainActivity : ComponentActivity() {
                     } else {
                         PermissionHelper.openNotificationSettings(this)
                     }
-                }
+                },
+                onFullExitApp = { performFullExit() },
+                onEnterHybridApp = { toastMsg -> performEnterHybridMode(toastMsg) }
             )
         }
+    }
+
+    private fun performFullExit() {
+        speedEngine.cancel()
+        releaseRadarEngine()
+        displayConfig.hybridModeActive = false
+        TrafficMonitorService.setUiObserving(false)
+        TrafficMonitorService.stop(this)
+        finishAffinity()
+    }
+
+    private fun performEnterHybridMode(toastMsg: String) {
+        speedEngine.cancel()
+        releaseRadarEngine()
+        coreEngine.ensureManualKernelBaseline()
+        TrafficMonitorService.setUiObserving(false)
+        TrafficMonitorService.enterHybridMode(this)
+        runCatching { Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show() }
+        moveTaskToBack(true)
     }
 
     override fun onStart() {
@@ -182,7 +222,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         isAppForeground = false
         TrafficMonitorService.setUiObserving(false)
-        // با خروج از برنامه یا خاموش شدن صفحه، موتور رادار کاملاً آزاد شده و به خواب می‌رود
         releaseRadarEngine()
     }
 
@@ -190,10 +229,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         isAppForeground = true
         TrafficMonitorService.setUiObserving(true)
+        if (displayConfig.hybridModeActive) {
+            displayConfig.hybridModeActive = false
+        }
         syncPendingPermissionsAndService()
 
         mainHandler.postDelayed({
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && isAppForeground) {
                 syncPendingPermissionsAndService()
             }
         }, 400L)
@@ -245,12 +287,15 @@ private fun BitRadarRootApp(
     isAppForeground: Boolean,
     prefs: PrefsManager,
     displayConfig: DisplayConfigManager,
+    db: TrafficDatabase,
     coreEngine: CoreTrafficEngine,
     speedEngine: SpeedTestEngine,
     obtainRadarEngine: () -> SignalRadarEngine,
     releaseRadarEngine: () -> Unit,
     onRequestRuntimePerms: () -> Unit,
-    onRequestNotifPermission: () -> Unit
+    onRequestNotifPermission: () -> Unit,
+    onFullExitApp: () -> Unit,
+    onEnterHybridApp: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -258,7 +303,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.4"
+            val vName = pInfo.versionName ?: "2.5"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -266,7 +311,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.4 (Build 14)")
+        }.getOrDefault("v2.5 (Build 15)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -291,24 +336,33 @@ private fun BitRadarRootApp(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
 
-    // خواب کامل بخش رادار هر زمان کاربر خارج از تب رادار باشد یا برنامه به پس‌زمینه برود
     LaunchedEffect(selectedTab, isAppForeground) {
         if (selectedTab != 4 || !isAppForeground) {
             releaseRadarEngine()
         }
     }
 
-    var hasUsagePerm by remember { mutableStateOf(PermissionHelper.hasUsageStatsPermission(context)) }
+    // روی اندروید ۵ (API < 23) نیازی به دسترسی UsageStats نیست و از /proc/net/dev و TrafficStats مستقیم خوانده می‌شود
+    var hasUsagePerm by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || PermissionHelper.hasUsageStatsPermission(context)
+        )
+    }
     var hasLocationPerm by remember { mutableStateOf(PermissionHelper.hasLocationPermission(context)) }
     var hasPhonePerm by remember { mutableStateOf(PermissionHelper.hasPhoneStatePermission(context)) }
     var hasNotifPerm by remember { mutableStateOf(PermissionHelper.hasNotificationPermission(context)) }
     var hasOverlayPerm by remember { mutableStateOf(TrafficMonitorService.canDrawOverlays(context)) }
     var hasBatteryExemption by remember {
         mutableStateOf(
-            PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
         )
     }
-    var hasKeepAlive by remember { mutableStateOf(KeepAliveHelper.isUnusedAppPauseDisabled(context)) }
+    var hasKeepAlive by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R || KeepAliveHelper.isUnusedAppPauseDisabled(context)
+        )
+    }
     var hasRestrictedUnlocked by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -319,23 +373,23 @@ private fun BitRadarRootApp(
 
     var showSetupWizard by rememberSaveable {
         mutableStateOf(
-            !prefs.firstLaunchDone && (!hasUsagePerm || !hasBatteryExemption || !hasKeepAlive)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                !prefs.firstLaunchDone &&
+                (!hasUsagePerm || !hasBatteryExemption || !hasKeepAlive)
         )
     }
 
     LaunchedEffect(resumeTick) {
-        hasUsagePerm = PermissionHelper.hasUsageStatsPermission(context)
+        hasUsagePerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || PermissionHelper.hasUsageStatsPermission(context)
         hasLocationPerm = PermissionHelper.hasLocationPermission(context)
         hasPhonePerm = PermissionHelper.hasPhoneStatePermission(context)
         hasNotifPerm = PermissionHelper.hasNotificationPermission(context)
         hasOverlayPerm = TrafficMonitorService.canDrawOverlays(context)
         statusBarSpeedEnabled = displayConfig.statusBarSpeedEnabled
         floatingOverlayEnabled = TrafficMonitorService.isFloatingOverlayEnabled(context)
-        hasBatteryExemption = PermissionHelper.isIgnoringBatteryOptimizations(
-            context,
-            displayConfig.batterySettingsVisited
-        )
-        hasKeepAlive = KeepAliveHelper.isUnusedAppPauseDisabled(context)
+        hasBatteryExemption = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
+        hasKeepAlive = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || KeepAliveHelper.isUnusedAppPauseDisabled(context)
         hasRestrictedUnlocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             hasUsagePerm ||
             displayConfig.restrictedSettingsVisited
@@ -367,6 +421,7 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
+    // تغذیه گراف زنده ۶۰ ثانیه‌ای هنگام حضور در تب هسته/شمارنده وقتی سرویس خاموش است
     LaunchedEffect(isAppForeground, selectedTab, statusBarSpeedEnabled, floatingOverlayEnabled) {
         if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
         delay(300L)
@@ -374,6 +429,7 @@ private fun BitRadarRootApp(
 
         withContext(Dispatchers.IO) {
             var prev = coreEngine.readPhysicalCounterSample()
+            val legacyApi = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
             while (isActive && !TrafficMonitorService.isServiceRunning) {
                 delay(1000L)
                 val curr = coreEngine.readPhysicalCounterSample()
@@ -381,7 +437,11 @@ private fun BitRadarRootApp(
                 val net = coreEngine.getActivePhysicalNetwork()
                 if (curr.valid && prev.valid && prev.fromProcNetDev == curr.fromProcNetDev) {
                     val deltas = coreEngine.computeCleanLiveDeltas(prev, curr, vpn)
-                    LiveTrafficBridge.addUnflushedPreview(deltas)
+                    if (legacyApi && deltas.grandTotal > 0L) {
+                        db.addTrafficDelta(deltas.wifi.rxBytes, deltas.wifi.txBytes, deltas.mobile.rxBytes, deltas.mobile.txBytes)
+                    } else {
+                        LiveTrafficBridge.addUnflushedPreview(deltas)
+                    }
                     TrafficMonitorService.pushInAppLiveSample(
                         rxBps = deltas.totalRx,
                         txBps = deltas.totalTx,
@@ -412,7 +472,7 @@ private fun BitRadarRootApp(
                     manualTraffic = coreEngine.queryManualUsage(manualPeriod)
                 }
             }
-            delay(4000L)
+            delay(4500L)
         }
     }
 
@@ -425,7 +485,7 @@ private fun BitRadarRootApp(
             }
             appItems = updated
             appsLoading = false
-            delay(4000L)
+            delay(5000L)
         }
     }
 
@@ -442,10 +502,22 @@ private fun BitRadarRootApp(
         openAppDetailsSettings(context)
     }
 
+    val fullExitHandler = {
+        speedJob?.cancel()
+        ipLookupJob?.cancel()
+        onFullExitApp()
+    }
+
+    val hybridModeHandler = {
+        speedJob?.cancel()
+        ipLookupJob?.cancel()
+        onEnterHybridApp(strings.hybridToast)
+    }
+
     BitRadarTheme(
         themeStyle = themeStyle,
         isDark = isDark,
-        isRtl = language == AppLanguage.FA
+        isRtl = language.isRtl()
     ) {
         GlassBackground {
             Column(
@@ -470,7 +542,8 @@ private fun BitRadarRootApp(
                             chartPoints = chartPoints,
                             hasUsagePermission = hasUsagePerm,
                             onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
-                            onRefresh = { manualRefreshCounter++ },
+                            onFullExit = fullExitHandler,
+                            onEnterHybridMode = hybridModeHandler,
                             onOpenGuide = { showGuide = true }
                         )
 
@@ -501,7 +574,8 @@ private fun BitRadarRootApp(
                                     }
                                 }
                             },
-                            onRefresh = { manualRefreshCounter++ }
+                            onFullExit = fullExitHandler,
+                            onEnterHybridMode = hybridModeHandler
                         )
 
                         2 -> AppsUsageScreen(
@@ -517,7 +591,8 @@ private fun BitRadarRootApp(
                             onFilterChange = { appsFilter = it },
                             hasUsagePermission = hasUsagePerm,
                             onRequestUsagePermission = { PermissionHelper.openUsageAccessSettings(context) },
-                            onRefresh = { manualRefreshCounter++ }
+                            onFullExit = fullExitHandler,
+                            onEnterHybridMode = hybridModeHandler
                         )
 
                         3 -> SpeedTestScreen(
@@ -588,7 +663,6 @@ private fun BitRadarRootApp(
                             }
                         )
 
-                        // بخش رادار فقط وقتی کاربر داخل تب رادار و در پیش‌زمینه باشد فعال است؛ با خروج از تب یا بستن صفحه فوراً به خواب کامل می‌رود
                         4 -> if (isAppForeground) {
                             val activeRadarEngine = remember { obtainRadarEngine() }
                             RadarScreen(
@@ -686,12 +760,14 @@ private fun BitRadarRootApp(
                                 TrafficMonitorService.syncServiceLifecycle(context)
                             },
                             floatingRightX = floatingRightX,
+                            maxFloatingRightX = displayConfig.maxOverlayRightX(),
                             onFloatingRightXChange = {
                                 floatingRightX = it
                                 displayConfig.floatingRightX = it
                                 TrafficMonitorService.syncServiceLifecycle(context)
                             },
                             floatingTopY = floatingTopY,
+                            maxFloatingTopY = displayConfig.maxOverlayTopY(),
                             onFloatingTopYChange = {
                                 floatingTopY = it
                                 displayConfig.floatingTopY = it
@@ -699,6 +775,12 @@ private fun BitRadarRootApp(
                             },
                             onResetFloatingPos = {
                                 displayConfig.resetFloatingToClockSide()
+                                floatingRightX = displayConfig.floatingRightX
+                                floatingTopY = displayConfig.floatingTopY
+                                TrafficMonitorService.syncServiceLifecycle(context)
+                            },
+                            onSetFloatingBelowClock = {
+                                displayConfig.setFloatingBelowClock()
                                 floatingRightX = displayConfig.floatingRightX
                                 floatingTopY = displayConfig.floatingTopY
                                 TrafficMonitorService.syncServiceLifecycle(context)
@@ -752,13 +834,13 @@ private fun BitRadarRootApp(
                 }
 
                 GlassBottomNavBar(
-                    tabs = listOf(
-                        Pair("⚡", strings.tabCore),
-                        Pair("↺", strings.tabManual),
-                        Pair("▤", strings.tabApps),
-                        Pair("◎", strings.tabSpeed),
-                        Pair("◉", strings.tabRadar),
-                        Pair("⚙", strings.tabSettings)
+                    labels = listOf(
+                        strings.tabCore,
+                        strings.tabManual,
+                        strings.tabApps,
+                        strings.tabSpeed,
+                        strings.tabRadar,
+                        strings.tabSettings
                     ),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it }
@@ -768,6 +850,7 @@ private fun BitRadarRootApp(
             if (showSetupWizard) {
                 InitialSetupDialog(
                     lang = language,
+                    strings = strings,
                     hasRestrictedUnlocked = hasRestrictedUnlocked,
                     hasUsagePerm = hasUsagePerm,
                     hasBatteryExemption = hasBatteryExemption,
@@ -787,6 +870,7 @@ private fun BitRadarRootApp(
             if (showGuide) {
                 UserGuideDialog(
                     lang = language,
+                    strings = strings,
                     onDismiss = { showGuide = false }
                 )
             }
@@ -794,14 +878,17 @@ private fun BitRadarRootApp(
     }
 }
 
+/**
+ * نوار پایین با آیکون‌های برداری (Canvas) اختصاصی برای نمایش ۱۰۰٪ شفاف روی اندروید ۵ تا ۱۵
+ */
 @Composable
 private fun GlassBottomNavBar(
-    tabs: List<Pair<String, String>>,
+    labels: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit
 ) {
     val p = LocalGlassPalette.current
-    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
     Row(
         modifier = Modifier
@@ -809,38 +896,35 @@ private fun GlassBottomNavBar(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.90f))
+                    listOf(p.glassSurfaceStrong, p.bgTop.copy(alpha = 0.92f))
                 )
             )
             .border(1.1.dp, p.glassRimTop.copy(alpha = 0.45f), shape)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        tabs.forEachIndexed { index, (symbol, label) ->
+        labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
+            val iconTint = if (selected) p.primary else p.textSecondary
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(13.dp))
                     .background(
                         if (selected) p.primary.copy(alpha = if (p.isDark) 0.34f else 0.22f) else Color.Transparent
                     )
                     .border(
                         width = if (selected) 1.dp else 0.dp,
                         color = if (selected) p.primary.copy(alpha = 0.75f) else Color.Transparent,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(13.dp)
                     )
                     .clickable { onSelect(index) }
-                    .padding(vertical = 6.dp),
+                    .padding(horizontal = 2.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = symbol,
-                    color = if (selected) p.primary else p.textSecondary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                NavVectorIcon(index = index, tint = iconTint)
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = label,
                     color = if (selected) {
@@ -848,10 +932,98 @@ private fun GlassBottomNavBar(
                     } else {
                         p.textSecondary
                     },
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavVectorIcon(index: Int, tint: Color) {
+    Canvas(modifier = Modifier.size(16.dp)) {
+        val w = size.width
+        val h = size.height
+        val sw = 1.6.dp.toPx()
+        when (index) {
+            0 -> {
+                // صاعقه (هسته)
+                val path = Path().apply {
+                    moveTo(w * 0.58f, h * 0.06f)
+                    lineTo(w * 0.20f, h * 0.55f)
+                    lineTo(w * 0.50f, h * 0.55f)
+                    lineTo(w * 0.40f, h * 0.94f)
+                    lineTo(w * 0.80f, h * 0.44f)
+                    lineTo(w * 0.50f, h * 0.44f)
+                    close()
+                }
+                drawPath(path, color = tint)
+            }
+            1 -> {
+                // شمارنده قابل ریست (حلقه پیکان)
+                drawArc(
+                    color = tint,
+                    startAngle = 40f,
+                    sweepAngle = 285f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.14f, h * 0.14f),
+                    size = Size(w * 0.72f, h * 0.72f),
+                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                )
+                drawLine(tint, Offset(w * 0.78f, h * 0.14f), Offset(w * 0.84f, h * 0.36f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.62f, h * 0.30f), Offset(w * 0.84f, h * 0.36f), sw, StrokeCap.Round)
+            }
+            2 -> {
+                // شبکه ۴ مربعی (برنامه‌ها)
+                val gap = w * 0.12f
+                val cell = (w - gap * 3f) / 2f
+                val cr = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                drawRoundRect(tint, Offset(gap, gap), Size(cell, cell), cr, style = Stroke(sw))
+                drawRoundRect(tint, Offset(gap * 2 + cell, gap), Size(cell, cell), cr, style = Stroke(sw))
+                drawRoundRect(tint, Offset(gap, gap * 2 + cell), Size(cell, cell), cr, style = Stroke(sw))
+                drawRoundRect(tint, Offset(gap * 2 + cell, gap * 2 + cell), Size(cell, cell), cr, style = Stroke(sw))
+            }
+            3 -> {
+                // کیلومترشمار (تست سرعت)
+                drawArc(
+                    color = tint,
+                    startAngle = 150f,
+                    sweepAngle = 240f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.10f, h * 0.14f),
+                    size = Size(w * 0.80f, h * 0.80f),
+                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                )
+                drawLine(tint, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.74f, h * 0.34f), sw, StrokeCap.Round)
+                drawCircle(tint, radius = 1.8.dp.toPx(), center = Offset(w * 0.50f, h * 0.56f))
+            }
+            4 -> {
+                // امواج رادار
+                drawCircle(tint, radius = 2.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
+                drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(sw * 0.85f))
+                drawCircle(tint, radius = w * 0.44f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(sw * 0.75f))
+            }
+            else -> {
+                // چرخ‌دنده (تنظیمات)
+                val cx = w / 2f
+                val cy = h / 2f
+                drawCircle(tint, radius = w * 0.20f, center = Offset(cx, cy), style = Stroke(sw))
+                val rIn = w * 0.30f
+                val rOut = w * 0.44f
+                for (i in 0 until 6) {
+                    val rad = (i * 60.0) * PI / 180.0
+                    drawLine(
+                        color = tint,
+                        start = Offset(cx + (cos(rad) * rIn).toFloat(), cy + (sin(rad) * rIn).toFloat()),
+                        end = Offset(cx + (cos(rad) * rOut).toFloat(), cy + (sin(rad) * rOut).toFloat()),
+                        strokeWidth = sw * 1.15f,
+                        cap = StrokeCap.Round
+                    )
+                }
             }
         }
     }
