@@ -1,4 +1,4 @@
-// BitRadar v2.3
+// BitRadar v2.5
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +66,7 @@ import com.bitradar.app.data.ManualPeriod
 import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.TimeRange
 import com.bitradar.app.data.UnitFormatter
+import com.bitradar.app.ui.theme.ExitAndHybridButtons
 import com.bitradar.app.ui.theme.GlassBadge
 import com.bitradar.app.ui.theme.GlassButton
 import com.bitradar.app.ui.theme.GlassCard
@@ -97,17 +99,17 @@ fun CoreMonitorScreen(
     chartPoints: List<HourlyPoint>,
     hasUsagePermission: Boolean,
     onRequestUsagePermission: () -> Unit,
-    onRefresh: () -> Unit,
+    onFullExit: () -> Unit,
+    onEnterHybridMode: () -> Unit,
     onOpenGuide: () -> Unit
 ) {
     val p = LocalGlassPalette.current
-    val isFa = lang == AppLanguage.FA
 
     val chartTitle = when (selectedRange) {
-        TimeRange.HOURLY, TimeRange.TODAY -> if (isFa) "نمودار ساعتی امروز (از ۰۰:۰۰ تا ۲۳:۰۰)" else "Today Hourly Usage (00:00 - 23:00)"
-        TimeRange.DAILY -> if (isFa) "نمودار مصرف ۲۴ ساعت گذشته" else "Last 24 Hours Usage"
-        TimeRange.WEEKLY -> if (isFa) "نمودار مصرف ۷ روز گذشته" else "Last 7 Days Usage"
-        TimeRange.MONTHLY -> if (isFa) "نمودار مصرف ۳۰ روز گذشته" else "Last 30 Days Usage"
+        TimeRange.HOURLY, TimeRange.TODAY -> strings.chartTodayTitle
+        TimeRange.DAILY -> strings.chart24hFullTitle
+        TimeRange.WEEKLY -> strings.chart7dTitle
+        TimeRange.MONTHLY -> strings.chart30dTitle
     }
     val isHourlyChart = selectedRange == TimeRange.HOURLY ||
         selectedRange == TimeRange.TODAY ||
@@ -117,39 +119,48 @@ fun CoreMonitorScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.coreTitle,
-                    color = p.textPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = strings.coreTitle,
+                        color = p.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    GlassBadge(
+                        text = strings.guideBtn,
+                        color = p.primary,
+                        modifier = Modifier.clickable(onClick = onOpenGuide)
+                    )
+                }
                 Text(
                     text = strings.coreSubtitle,
                     color = p.textSecondary,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassChip(
-                    text = if (isFa) "راهنما" else "Guide",
-                    selected = false,
-                    onClick = onOpenGuide
-                )
-                GlassChip(
-                    text = "↻",
-                    selected = true,
-                    onClick = onRefresh
-                )
-            }
+            ExitAndHybridButtons(
+                exitLabel = strings.btnFullExit,
+                hybridLabel = strings.btnHybridBg,
+                onFullExit = onFullExit,
+                onEnterHybrid = onEnterHybridMode
+            )
         }
 
         if (!hasUsagePermission) {
@@ -170,7 +181,6 @@ fun CoreMonitorScreen(
             }
         }
 
-        // ایزوله‌سازی کامل جریان سرعت زنده در همین کارت تا کل صفحه هر ثانیه بازرسمی نشود (صرفه‌جویی شدید باتری)
         LiveSpeedPulseCard(
             strings = strings,
             lang = lang,
@@ -182,7 +192,7 @@ fun CoreMonitorScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(strings.todayMidnight, selectedRange == TimeRange.TODAY, { onRangeChange(TimeRange.TODAY) })
             GlassChip(strings.hourly, selectedRange == TimeRange.HOURLY, { onRangeChange(TimeRange.HOURLY) })
@@ -193,7 +203,7 @@ fun CoreMonitorScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(
                 text = strings.both,
@@ -232,7 +242,7 @@ fun CoreMonitorScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MiniNetworkCard(
                 title = strings.wifi,
@@ -267,7 +277,7 @@ fun CoreMonitorScreen(
             strings = strings
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
@@ -286,7 +296,8 @@ fun ManualCounterScreen(
     wifiResetAt: Long,
     mobileResetAt: Long,
     onReset: (NetworkFilter) -> Unit,
-    onRefresh: () -> Unit
+    onFullExit: () -> Unit,
+    onEnterHybridMode: () -> Unit
 ) {
     val p = LocalGlassPalette.current
     var pendingReset by remember { mutableStateOf<NetworkFilter?>(null) }
@@ -321,14 +332,19 @@ fun ManualCounterScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         GlassSectionTitle(
             title = strings.manualTitle,
             subtitle = strings.manualSubtitle,
             trailing = {
-                GlassChip(text = "↻", selected = true, onClick = onRefresh)
+                ExitAndHybridButtons(
+                    exitLabel = strings.btnFullExit,
+                    hybridLabel = strings.btnHybridBg,
+                    onFullExit = onFullExit,
+                    onEnterHybrid = onEnterHybridMode
+                )
             }
         )
 
@@ -343,7 +359,7 @@ fun ManualCounterScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(strings.sinceReset, selectedPeriod == ManualPeriod.SINCE_RESET, { onPeriodChange(ManualPeriod.SINCE_RESET) })
             GlassChip(strings.last1Hour, selectedPeriod == ManualPeriod.ONE_HOUR, { onPeriodChange(ManualPeriod.ONE_HOUR) })
@@ -354,7 +370,7 @@ fun ManualCounterScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(strings.both, selectedFilter == NetworkFilter.ALL, { onFilterChange(NetworkFilter.ALL) }, Modifier.weight(1f))
             GlassChip(strings.wifi, selectedFilter == NetworkFilter.WIFI, { onFilterChange(NetworkFilter.WIFI) }, Modifier.weight(1f))
@@ -378,7 +394,7 @@ fun ManualCounterScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MiniNetworkCard(
                 title = strings.wifi,
@@ -428,7 +444,7 @@ fun ManualCounterScreen(
         }
 
         GlassCard(accentColor = p.danger) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassButton(
                     text = strings.resetAll,
                     onClick = { pendingReset = NetworkFilter.ALL },
@@ -453,7 +469,7 @@ fun ManualCounterScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
@@ -467,7 +483,7 @@ private fun LiveSpeedPulseCard(
     val liveSnapshot by liveSnapshotFlow.collectAsState()
     val p = LocalGlassPalette.current
     GlassCard(accentColor = p.primary) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -476,10 +492,13 @@ private fun LiveSpeedPulseCard(
                 Text(
                     text = strings.liveSpeed,
                     color = p.textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val netBadge = when (liveSnapshot.activeNetwork) {
                         NetworkFilter.WIFI -> strings.wifi
                         NetworkFilter.MOBILE -> strings.mobile
@@ -495,7 +514,7 @@ private fun LiveSpeedPulseCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SpeedMetricBox(
                     title = "↓ ${strings.download}",
@@ -531,7 +550,6 @@ private fun EcgLivePulseChart(
     strings: AppStrings
 ) {
     val p = LocalGlassPalette.current
-    val isFa = lang == AppLanguage.FA
     val windowSize = 60
 
     val rxList = remember(rxHistory) {
@@ -567,7 +585,7 @@ private fun EcgLivePulseChart(
     val axisColorArgb = p.textSecondary.toArgb()
     val dlPeakColorArgb = PulseDownloadGreen.toArgb()
     val ulPeakColorArgb = PulseUploadOrange.toArgb()
-    val nowLabel = if (isFa) "الان" else "Now"
+    val nowLabel = strings.pulseNowLabel
 
     Column(
         modifier = Modifier
@@ -584,17 +602,18 @@ private fun EcgLivePulseChart(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LegendDot(color = PulseDownloadGreen, label = "↓ ${strings.download}")
                 LegendDot(color = PulseUploadOrange, label = "↑ ${strings.upload}")
             }
             Text(
-                text = if (isFa) "بازه ۶۰ ثانیه (۱ دقیقه)" else "60s Window (1 min)",
+                text = strings.pulseWindowLabel,
                 color = p.textSecondary,
                 fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
             )
         }
 
@@ -602,11 +621,11 @@ private fun EcgLivePulseChart(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(114.dp)
+                    .height(110.dp)
             ) {
                 if (size.width <= 40f || size.height <= 40f) return@Canvas
 
-                val leftPad = 52.dp.toPx().coerceAtMost(size.width * 0.28f)
+                val leftPad = 50.dp.toPx().coerceAtMost(size.width * 0.28f)
                 val rightPad = 8.dp.toPx()
                 val topPad = 18.dp.toPx()
                 val bottomPad = 18.dp.toPx()
@@ -726,13 +745,13 @@ private fun EcgLivePulseChart(
                         path = linePath,
                         color = color,
                         style = Stroke(
-                            width = 2.1.dp.toPx(),
+                            width = 2.0.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
                     )
-                    drawCircle(color = color.copy(alpha = 0.35f), radius = 4.8.dp.toPx(), center = lastPt)
-                    drawCircle(color = color, radius = 2.5.dp.toPx(), center = lastPt)
+                    drawCircle(color = color.copy(alpha = 0.35f), radius = 4.6.dp.toPx(), center = lastPt)
+                    drawCircle(color = color, radius = 2.4.dp.toPx(), center = lastPt)
                 }
 
                 drawPulseWave(rxList, PulseDownloadGreen)
@@ -748,8 +767,8 @@ private fun EcgLivePulseChart(
                 val txPeakPt = if (txPeakVal > 0L) pointXY(txPeakIdx, txPeakVal) else null
 
                 if (rxPeakPt != null) {
-                    drawCircle(color = PulseDownloadGreen.copy(alpha = 0.35f), radius = 6.dp.toPx(), center = rxPeakPt)
-                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = rxPeakPt)
+                    drawCircle(color = PulseDownloadGreen.copy(alpha = 0.35f), radius = 5.5.dp.toPx(), center = rxPeakPt)
+                    drawCircle(color = Color.White, radius = 2.4.dp.toPx(), center = rxPeakPt)
                     val txt = "↓${formatCompactGraphSpeed(rxPeakVal, speedUnit, lang)}"
                     val halfW = peakPaint.measureText(txt) / 2f + 3.dp.toPx()
                     val clampedX = safeCoerceIn(rxPeakPt.x, leftPad + halfW, plotRight - halfW)
@@ -759,8 +778,8 @@ private fun EcgLivePulseChart(
                 }
 
                 if (txPeakPt != null) {
-                    drawCircle(color = PulseUploadOrange.copy(alpha = 0.35f), radius = 6.dp.toPx(), center = txPeakPt)
-                    drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = txPeakPt)
+                    drawCircle(color = PulseUploadOrange.copy(alpha = 0.35f), radius = 5.5.dp.toPx(), center = txPeakPt)
+                    drawCircle(color = Color.White, radius = 2.4.dp.toPx(), center = txPeakPt)
                     val txt = "↑${formatCompactGraphSpeed(txPeakVal, speedUnit, lang)}"
                     val halfW = peakPaint.measureText(txt) / 2f + 3.dp.toPx()
                     val clampedX = safeCoerceIn(txPeakPt.x, leftPad + halfW, plotRight - halfW)
@@ -826,20 +845,21 @@ private fun SpeedMetricBox(
     val p = LocalGlassPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(accent.copy(alpha = if (p.isDark) 0.14f else 0.10f))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
+            .padding(vertical = 8.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(text = title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(3.dp))
+        Text(text = title, color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
             color = p.textPrimary,
-            fontSize = 14.5.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.ExtraBold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -859,51 +879,55 @@ private fun TrafficSummaryCard(
     GlassCard(accentColor = accent) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Text(text = title, color = p.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 text = UnitFormatter.formatBytes(total, volumeUnit, lang, isSpeed = false),
                 color = p.textPrimary,
-                fontSize = 26.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(13.dp))
                         .background(ChartDownloadPurple.copy(alpha = if (p.isDark) 0.14f else 0.10f))
-                        .border(1.dp, ChartDownloadPurple.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
-                        .padding(10.dp)
+                        .border(1.dp, ChartDownloadPurple.copy(alpha = 0.40f), RoundedCornerShape(13.dp))
+                        .padding(9.dp)
                 ) {
-                    Text("↓ ${strings.download}", color = ChartDownloadPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Text("↓ ${strings.download}", color = ChartDownloadPurple, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = UnitFormatter.formatBytes(rxBytes, volumeUnit, lang, isSpeed = false),
                         color = p.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(13.dp))
                         .background(ChartUploadGreen.copy(alpha = if (p.isDark) 0.14f else 0.10f))
-                        .border(1.dp, ChartUploadGreen.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
-                        .padding(10.dp)
+                        .border(1.dp, ChartUploadGreen.copy(alpha = 0.40f), RoundedCornerShape(13.dp))
+                        .padding(9.dp)
                 ) {
-                    Text("↑ ${strings.upload}", color = ChartUploadGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Text("↑ ${strings.upload}", color = ChartUploadGreen, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = UnitFormatter.formatBytes(txBytes, volumeUnit, lang, isSpeed = false),
                         color = p.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -924,26 +948,29 @@ private fun MiniNetworkCard(
 ) {
     val p = LocalGlassPalette.current
     GlassCard(modifier = modifier, accentColor = accent) {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(text = title, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(text = title, color = accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             Text(
                 text = UnitFormatter.formatBytes(rxBytes + txBytes, volumeUnit, lang, false),
                 color = p.textPrimary,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "↓ ${UnitFormatter.formatBytes(rxBytes, volumeUnit, lang, false)}",
                 color = p.textSecondary,
-                fontSize = 11.sp,
-                maxLines = 1
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "↑ ${UnitFormatter.formatBytes(txBytes, volumeUnit, lang, false)}",
                 color = p.textSecondary,
-                fontSize = 11.sp,
-                maxLines = 1
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -983,15 +1010,23 @@ private fun StackedUsageBarChartCard(
     }
 
     GlassCard(accentColor = ChartDownloadPurple) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = title,
+                    color = p.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LegendDot(color = ChartDownloadPurple, label = strings.download)
@@ -1001,10 +1036,10 @@ private fun StackedUsageBarChartCard(
 
             if (points.isEmpty()) {
                 Text(
-                    text = if (isFa) "داده‌ای ثبت نشده است" else "No data recorded yet",
+                    text = strings.chartNoData,
                     color = p.textSecondary,
                     fontSize = 12.sp,
-                    modifier = Modifier.padding(vertical = 20.dp)
+                    modifier = Modifier.padding(vertical = 18.dp)
                 )
             } else {
                 val sel = points[safeIdx]
@@ -1014,21 +1049,21 @@ private fun StackedUsageBarChartCard(
                 val timeHeader = if (isHourly) {
                     val nextH = ((sel.hourLabel.toIntOrNull() ?: 0) + 1) % 24
                     val nextLbl = String.format(Locale.US, "%02d", nextH)
-                    if (isFa) "ساعت \u200E${sel.hourLabel}:00 تا $nextLbl:00" else "Hour ${sel.hourLabel}:00 - $nextLbl:00"
+                    if (isFa) "ساعت \u200E${sel.hourLabel}:00 تا $nextLbl:00" else "\u200E${sel.hourLabel}:00 - $nextLbl:00"
                 } else {
                     val sdf = SimpleDateFormat("yyyy/MM/dd", Locale.US)
                     val dateStr = sdf.format(Date(sel.hourStartMillis))
-                    if (isFa) "تاریخ \u200E$dateStr" else "Date $dateStr"
+                    if (isFa) "تاریخ \u200E$dateStr" else "\u200E$dateStr"
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(13.dp))
                         .background(p.glassSurfaceStrong)
-                        .border(1.dp, p.glassBorder.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .border(1.dp, p.glassBorder.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
+                        .padding(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1038,7 +1073,7 @@ private fun StackedUsageBarChartCard(
                         Text(
                             text = timeHeader,
                             color = p.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         GlassBadge(
@@ -1053,13 +1088,13 @@ private fun StackedUsageBarChartCard(
                         Text(
                             text = "↓ ${strings.download}: ${UnitFormatter.formatBytes(selRx, volumeUnit, lang, false)}",
                             color = ChartDownloadPurple,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "↑ ${strings.upload}: ${UnitFormatter.formatBytes(selTx, volumeUnit, lang, false)}",
                             color = ChartUploadGreen,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1070,7 +1105,7 @@ private fun StackedUsageBarChartCard(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(145.dp)
+                            .height(140.dp)
                             .pointerInput(rangeKey) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -1222,9 +1257,10 @@ private fun StackedUsageBarChartCard(
                 }
 
                 Text(
-                    text = if (isFa) "روی هر میله مستقیم لمس کنید یا انگشت بکشید تا دانلود، آپلود و مجموع آن ثابت نمایش داده شود" else "Tap or drag directly on any bar to lock Download, Upload & Total",
+                    text = strings.chartHint,
                     color = p.textSecondary,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
                 )
             }
         }
@@ -1240,11 +1276,11 @@ private fun LegendDot(color: Color, label: String) {
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
                 .background(color)
         )
-        Text(text = label, color = p.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = label, color = p.textSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
