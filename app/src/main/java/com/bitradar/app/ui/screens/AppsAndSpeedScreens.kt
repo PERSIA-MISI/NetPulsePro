@@ -1,8 +1,9 @@
-// BitRadar v2.2
+// BitRadar v2.5
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface as AndroidTypeface
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -56,6 +57,7 @@ import com.bitradar.app.core.SpeedTestEngine
 import com.bitradar.app.data.AppLanguage
 import com.bitradar.app.data.AppStrings
 import com.bitradar.app.data.AppUsageItem
+import com.bitradar.app.data.DisplayConfigManager
 import com.bitradar.app.data.DisplayUnit
 import com.bitradar.app.data.NetworkFilter
 import com.bitradar.app.data.SpeedTestConfig
@@ -66,6 +68,7 @@ import com.bitradar.app.data.TestServer
 import com.bitradar.app.data.TimeRange
 import com.bitradar.app.data.UnitFormatter
 import com.bitradar.app.data.UserIpInfo
+import com.bitradar.app.ui.theme.ExitAndHybridButtons
 import com.bitradar.app.ui.theme.GlassBadge
 import com.bitradar.app.ui.theme.GlassButton
 import com.bitradar.app.ui.theme.GlassCard
@@ -90,10 +93,10 @@ fun AppsUsageScreen(
     onFilterChange: (NetworkFilter) -> Unit,
     hasUsagePermission: Boolean,
     onRequestUsagePermission: () -> Unit,
-    onRefresh: () -> Unit
+    onFullExit: () -> Unit,
+    onEnterHybridMode: () -> Unit
 ) {
     val p = LocalGlassPalette.current
-    val isFa = lang == AppLanguage.FA
     var query by remember { mutableStateOf("") }
 
     val filteredApps = remember(apps, query, selectedFilter) {
@@ -110,20 +113,19 @@ fun AppsUsageScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         GlassSectionTitle(
             title = strings.appsTitle,
-            subtitle = if (isFa) "رصد و به‌روزرسانی زنده مصرف برنامه‌ها" else "Real-time live per-app monitoring",
+            subtitle = "${strings.liveBadge}  •  ${strings.appsSubtitle}",
             trailing = {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassBadge(text = if (isFa) "● زنده" else "● Live", color = p.success)
-                    GlassChip(text = "↻", selected = true, onClick = onRefresh)
-                }
+                ExitAndHybridButtons(
+                    exitLabel = strings.btnFullExit,
+                    hybridLabel = strings.btnHybridBg,
+                    onFullExit = onFullExit,
+                    onEnterHybrid = onEnterHybridMode
+                )
             }
         )
 
@@ -145,7 +147,8 @@ fun AppsUsageScreen(
             Text(
                 text = strings.vpnAppNote,
                 color = p.textSecondary,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                lineHeight = 15.sp
             )
         }
 
@@ -153,7 +156,7 @@ fun AppsUsageScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(strings.todayMidnight, selectedRange == TimeRange.TODAY, { onRangeChange(TimeRange.TODAY) })
             GlassChip(strings.hourly, selectedRange == TimeRange.HOURLY, { onRangeChange(TimeRange.HOURLY) })
@@ -164,7 +167,7 @@ fun AppsUsageScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             GlassChip(strings.both, selectedFilter == NetworkFilter.ALL, { onFilterChange(NetworkFilter.ALL) }, Modifier.weight(1f))
             GlassChip(strings.wifi, selectedFilter == NetworkFilter.WIFI, { onFilterChange(NetworkFilter.WIFI) }, Modifier.weight(1f))
@@ -174,9 +177,9 @@ fun AppsUsageScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text(strings.searchApps, color = p.textSecondary, fontSize = 13.sp) },
+            placeholder = { Text(strings.searchApps, color = p.textSecondary, fontSize = 12.5.sp) },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(15.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = p.textPrimary,
                 unfocusedTextColor = p.textPrimary,
@@ -205,9 +208,9 @@ fun AppsUsageScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (isFa) "مصرفی در این بازه ثبت نشده است" else "No app traffic recorded in this period",
+                    text = strings.noAppTraffic,
                     color = p.textSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.5.sp
                 )
             }
         } else {
@@ -239,14 +242,14 @@ fun AppsUsageScreen(
                             ) {
                                 Row(
                                     modifier = Modifier.weight(1f).padding(end = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = item.appName,
                                         color = p.textPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
+                                        fontSize = 12.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
@@ -256,7 +259,7 @@ fun AppsUsageScreen(
                                     }
                                     if (item.liveSpeedBps > 0L) {
                                         GlassBadge(
-                                            text = "⚡ ${UnitFormatter.formatBytes(item.liveSpeedBps, speedUnit, lang, isSpeed = true)}",
+                                            text = UnitFormatter.formatBytes(item.liveSpeedBps, speedUnit, lang, isSpeed = true),
                                             color = p.success
                                         )
                                     }
@@ -265,7 +268,7 @@ fun AppsUsageScreen(
                                     text = UnitFormatter.formatBytes(total, volumeUnit, lang, false),
                                     color = p.primary,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.sp
+                                    fontSize = 12.5.sp
                                 )
                             }
 
@@ -294,12 +297,12 @@ fun AppsUsageScreen(
                                 Text(
                                     text = "↓ ${UnitFormatter.formatBytes(rx, volumeUnit, lang, false)}",
                                     color = p.textSecondary,
-                                    fontSize = 11.sp
+                                    fontSize = 10.5.sp
                                 )
                                 Text(
                                     text = "↑ ${UnitFormatter.formatBytes(tx, volumeUnit, lang, false)}",
                                     color = p.textSecondary,
-                                    fontSize = 11.sp
+                                    fontSize = 10.5.sp
                                 )
                             }
                         }
@@ -341,6 +344,7 @@ fun SpeedTestScreen(
 
     val shownIp = state.userIp.ifBlank { userIpInfo.ip }
     val shownFlag = state.userFlagEmoji.ifBlank { userIpInfo.flagEmoji }
+    val shownCode = state.userCountryCode.ifBlank { userIpInfo.countryCode }
     val shownCountry = state.userCountryName.ifBlank { userIpInfo.countryName }
     val shownCity = state.userCity.ifBlank { userIpInfo.city }
     val hasIpResult = shownIp.isNotBlank()
@@ -349,8 +353,8 @@ fun SpeedTestScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
         GlassSectionTitle(
             title = strings.speedTestTitle,
@@ -366,11 +370,12 @@ fun SpeedTestScreen(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 IpLocationTopBar(
-                    isFa = isFa,
+                    strings = strings,
                     ip = shownIp,
+                    countryCode = shownCode,
                     country = shownCountry,
                     city = shownCity,
                     flagEmoji = shownFlag,
@@ -418,15 +423,15 @@ fun SpeedTestScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(13.dp))
                             .background(p.glassSurfaceStrong)
-                            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .border(1.dp, p.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (state.activeServerName.isNotBlank()) {
                             ServerMetaRow(
-                                label = if (isFa) "سرور متصل" else "Connected Server",
+                                label = strings.connectedServer,
                                 value = state.activeServerName,
                                 valueColor = p.primary
                             )
@@ -440,7 +445,7 @@ fun SpeedTestScreen(
                                 else -> state.serverCity
                             }
                             ServerMetaRow(
-                                label = if (isFa) "کشور و شهر سرور" else "Server Country & City",
+                                label = strings.serverCountryCity,
                                 value = locVal,
                                 valueColor = p.textPrimary
                             )
@@ -452,7 +457,7 @@ fun SpeedTestScreen(
                                 state.userIsp
                             }
                             ServerMetaRow(
-                                label = if (isFa) "سرویس‌دهنده (ISP)" else "Your ISP",
+                                label = strings.yourIsp,
                                 value = ispText,
                                 valueColor = p.textPrimary
                             )
@@ -464,7 +469,7 @@ fun SpeedTestScreen(
                                 "~${state.distanceKm} km"
                             }
                             ServerMetaRow(
-                                label = if (isFa) "فاصله تا سرور" else "Distance to Server",
+                                label = strings.distanceToServer,
                                 value = distStr,
                                 valueColor = p.success
                             )
@@ -474,7 +479,7 @@ fun SpeedTestScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ResultPill(
                         label = strings.ping,
@@ -498,7 +503,7 @@ fun SpeedTestScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ResultPill(
                         label = "↓ ${strings.download}",
@@ -518,7 +523,7 @@ fun SpeedTestScreen(
                     Text(
                         text = state.errorMessage,
                         color = p.danger,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -534,21 +539,21 @@ fun SpeedTestScreen(
         }
 
         GlassCard(accentColor = p.success) {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.selectServer, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     GlassChip(
-                        text = if (isFa) "اتوماتیک • نزدیک‌ترین ایران" else "Auto • Nearest Iran",
+                        text = strings.autoIran,
                         selected = config.serverId == SpeedTestEngine.AUTO_IRAN_ID,
                         onClick = { onConfigChange(config.copy(serverId = SpeedTestEngine.AUTO_IRAN_ID)) },
                         modifier = Modifier.weight(1f)
                     )
                     GlassChip(
-                        text = if (isFa) "اتوماتیک • نزدیک‌ترین خارج" else "Auto • Nearest Global",
+                        text = strings.autoGlobal,
                         selected = config.serverId == SpeedTestEngine.AUTO_GLOBAL_ID,
                         onClick = { onConfigChange(config.copy(serverId = SpeedTestEngine.AUTO_GLOBAL_ID)) },
                         modifier = Modifier.weight(1f)
@@ -560,7 +565,7 @@ fun SpeedTestScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     iranList.forEach { srv ->
                         GlassChip(
@@ -576,7 +581,7 @@ fun SpeedTestScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     globalList.forEach { srv ->
                         GlassChip(
@@ -590,11 +595,11 @@ fun SpeedTestScreen(
         }
 
         GlassCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
-                    text = if (isFa) "واحد نمایش تست سرعت" else "Speed Test Unit",
+                    text = strings.speedTestUnitLabel,
                     color = p.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
@@ -604,11 +609,11 @@ fun SpeedTestScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val unitOptions = listOf(
-                        null to (if (isFa) "خودکار" else "Auto"),
-                        DisplayUnit.KILOBYTE to (if (isFa) "کیلوبایت (KB/s)" else "KB/s"),
-                        DisplayUnit.KILOBIT to (if (isFa) "کیلوبیت (Kbps)" else "Kbps"),
-                        DisplayUnit.MEGABYTE to (if (isFa) "مگابایت (MB/s)" else "MB/s"),
-                        DisplayUnit.MEGABIT to (if (isFa) "مگابیت (Mbps)" else "Mbps")
+                        null to strings.autoUnit,
+                        DisplayUnit.KILOBYTE to DisplayConfigManager.unitLabel(DisplayUnit.KILOBYTE, lang),
+                        DisplayUnit.KILOBIT to DisplayConfigManager.unitLabel(DisplayUnit.KILOBIT, lang),
+                        DisplayUnit.MEGABYTE to DisplayConfigManager.unitLabel(DisplayUnit.MEGABYTE, lang),
+                        DisplayUnit.MEGABIT to DisplayConfigManager.unitLabel(DisplayUnit.MEGABIT, lang)
                     )
                     unitOptions.forEach { (unitOpt, lbl) ->
                         GlassChip(
@@ -620,9 +625,9 @@ fun SpeedTestScreen(
                 }
 
                 Text(
-                    text = if (isFa) "حالت تست سرعت" else "Test Mode",
+                    text = strings.testModeLabel,
                     color = p.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
@@ -652,7 +657,7 @@ fun SpeedTestScreen(
                 Text(
                     text = strings.testSize,
                     color = p.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
@@ -673,7 +678,7 @@ fun SpeedTestScreen(
                 Text(
                     text = strings.connectionType,
                     color = p.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
@@ -704,7 +709,7 @@ fun SpeedTestScreen(
 
         GlassCard(accentColor = p.secondary) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(strings.customPingTitle, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(strings.customPingTitle, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = config.customHost,
                     onValueChange = { onConfigChange(config.copy(customHost = it)) },
@@ -745,14 +750,15 @@ fun SpeedTestScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
 @Composable
 private fun IpLocationTopBar(
-    isFa: Boolean,
+    strings: AppStrings,
     ip: String,
+    countryCode: String,
     country: String,
     city: String,
     flagEmoji: String,
@@ -782,15 +788,17 @@ private fun IpLocationTopBar(
                     )
                     .border(1.1.dp, p.primary.copy(alpha = 0.72f), shape)
                     .clickable(onClick = onClickFetch)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isFa) "🌐  نمایش آی‌پی و لوکیشن آی‌پی شما" else "🌐  Show My IP & IP Location",
+                    text = strings.showIpBtn,
                     color = p.textPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (!error.isNullOrBlank()) {
@@ -810,7 +818,7 @@ private fun IpLocationTopBar(
                 .background(p.glassSurfaceStrong)
                 .border(1.1.dp, p.primary.copy(alpha = 0.65f), shape)
                 .clickable(enabled = !isLoading, onClick = onClickFetch)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -825,9 +833,9 @@ private fun IpLocationTopBar(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isFa) "در حال دریافت آی‌پی و لوکیشن شما..." else "Detecting your IP & location...",
+                        text = strings.detectingIp,
                         color = p.textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -837,15 +845,23 @@ private fun IpLocationTopBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = flagEmoji.ifBlank { "🌐" },
-                        fontSize = 24.sp
-                    )
+                    // روی اندروید ۵ (API < 23) ایموجی پرچم پشتیبانی نمی‌شود؛ کد کشور با نشان شیشه‌ای خوانا نمایش داده می‌شود
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && flagEmoji.isNotBlank()) {
+                        Text(
+                            text = flagEmoji,
+                            fontSize = 23.sp
+                        )
+                    } else {
+                        GlassBadge(
+                            text = countryCode.ifBlank { "IP" },
+                            color = p.primary
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "\u200E$ip",
                             color = p.primary,
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -856,11 +872,11 @@ private fun IpLocationTopBar(
                                 if (isNotEmpty()) append(" • ")
                                 append(city)
                             }
-                        }.ifBlank { if (isFa) "لوکیشن نامشخص" else "Unknown Location" }
+                        }.ifBlank { strings.unknownLoc }
                         Text(
                             text = locationText,
                             color = p.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -902,13 +918,13 @@ private fun ServerMetaRow(
         Text(
             text = label,
             color = p.textSecondary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             modifier = Modifier.padding(end = 8.dp)
         )
         Text(
             text = value,
             color = valueColor,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1010,7 +1026,7 @@ private fun ModernAnalogSpeedometer(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Canvas(modifier = Modifier.size(246.dp, 216.dp)) {
+        Canvas(modifier = Modifier.size(236.dp, 206.dp)) {
             val centerX = size.width / 2f
             val centerY = size.height * 0.47f
             val radius = minOf(size.width * 0.41f, size.height * 0.42f)
@@ -1110,7 +1126,7 @@ private fun ModernAnalogSpeedometer(
 
             val unitPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
                 color = scaleSubColor
-                textSize = 10.5.sp.toPx()
+                textSize = 10.sp.toPx()
                 textAlign = AndroidPaint.Align.CENTER
                 typeface = AndroidTypeface.create(AndroidTypeface.SANS_SERIF, AndroidTypeface.BOLD)
             }
@@ -1124,9 +1140,9 @@ private fun ModernAnalogSpeedometer(
             val needleDeg = startAngle + activeSweep
             val needleRad = needleDeg * PI / 180.0
             val perpRad = needleRad + PI / 2.0
-            val tipLen = radius - 18.dp.toPx()
-            val tailLen = 14.dp.toPx()
-            val baseHalfW = 4.6.dp.toPx()
+            val tipLen = radius - 17.dp.toPx()
+            val tailLen = 13.dp.toPx()
+            val baseHalfW = 4.5.dp.toPx()
 
             val tip = Offset(
                 centerX + (cos(needleRad) * tipLen).toFloat(),
@@ -1155,15 +1171,15 @@ private fun ModernAnalogSpeedometer(
             )
             drawPath(path = needlePath, color = needleColor)
 
-            drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 8.5.dp.toPx(), center = Offset(centerX, centerY))
-            drawCircle(color = needleColor, radius = 6.2.dp.toPx(), center = Offset(centerX, centerY))
-            drawCircle(color = Color.White.copy(alpha = 0.9f), radius = 2.0.dp.toPx(), center = Offset(centerX, centerY))
+            drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 8.dp.toPx(), center = Offset(centerX, centerY))
+            drawCircle(color = needleColor, radius = 6.dp.toPx(), center = Offset(centerX, centerY))
+            drawCircle(color = Color.White.copy(alpha = 0.9f), radius = 1.8.dp.toPx(), center = Offset(centerX, centerY))
         }
 
         Text(
             text = UnitFormatter.formatBytes(speedBytesPerSec, displayUnit, lang, isSpeed = true),
             color = p.textPrimary,
-            fontSize = 23.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold
         )
     }
@@ -1181,20 +1197,21 @@ private fun ResultPill(
     val p = LocalGlassPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(color.copy(alpha = if (p.isDark) 0.16f else 0.12f))
-            .border(1.dp, color.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
-            .padding(vertical = 8.dp, horizontal = 6.dp),
+            .border(1.dp, color.copy(alpha = 0.38f), RoundedCornerShape(13.dp))
+            .padding(vertical = 7.dp, horizontal = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(text = label, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = color, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
             color = p.textPrimary,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.ExtraBold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
