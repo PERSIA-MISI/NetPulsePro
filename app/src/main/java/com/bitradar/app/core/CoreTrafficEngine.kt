@@ -1,4 +1,4 @@
-// BitRadar v2.4
+// BitRadar v2.5.1 - Pure Kernel Precision (Zero Preview Double-Counting)
 package com.bitradar.app.core
 
 import android.app.usage.NetworkStats
@@ -58,7 +58,7 @@ private data class TimeSlotBucket(
 object LiveTrafficBridge {
     private val lock = Any()
 
-    // این بافر فقط برای ساعت جاری (HOURLY) یا گوشی‌های بدون دسترسی آمار هسته استفاده می‌شود
+    // بافر موقت صرفاً برای دستگاه‌های بدون دسترسی هسته (مانند اندروید ۵)
     private var coreWifiRx: Long = 0L
     private var coreWifiTx: Long = 0L
     private var coreMobRx: Long = 0L
@@ -69,10 +69,13 @@ object LiveTrafficBridge {
     private var manualMobRx: Long = 0L
     private var manualMobTx: Long = 0L
 
+    // آخرین اسنپ‌شات هسته که در دیتابیس ذخیره شده برای محاسبه دقیق ساعت جاری بدون هیچ تخمین اضافه
+    private var lastSyncedKernelSnap: KernelCumulativeSnapshot? = null
+    private var lastSyncedHourMs: Long = 0L
+
     private val rangeAnchorMap = mutableMapOf<TimeRange, Long>()
     private val rangeHighWater = mutableMapOf<TimeRange, CombinedTraffic>()
 
-    // قفل صعودی شمارنده دستی: فقط روی آمار قطعی و سخت‌افزاری هسته اعمال می‌شود تا هرگز افت عددی نداشته باشد
     private var manualHighWaterWifi: TrafficBytes = TrafficBytes()
     private var manualHighWaterMob: TrafficBytes = TrafficBytes()
 
@@ -110,6 +113,36 @@ object LiveTrafficBridge {
                 manualMobRx = 0L
                 manualMobTx = 0L
             }
+        }
+    }
+
+    fun syncKernelDeltaToDb(
+        db: TrafficDatabase,
+        currKernel: KernelCumulativeSnapshot,
+        nowMs: Long
+    ) {
+        synchronized(lock) {
+            val prev = lastSyncedKernelSnap
+            val hourStart = TrafficDatabase.alignToHour(nowMs)
+            if (prev != null && prev.anchorStartMs == currKernel.anchorStartMs) {
+                val dWRx = (currKernel.wifiRx - prev.wifiRx).coerceAtLeast(0L)
+                val dWTx = (currKernel.wifiTx - prev.wifiTx).coerceAtLeast(0L)
+                val dMRx = (currKernel.mobileRx - prev.mobileRx).coerceAtLeast(0L)
+                val dMTx = (currKernel.mobileTx - prev.mobileTx).coerceAtLeast(0L)
+                if (dWRx + dWTx + dMRx + dMTx > 0L) {
+                    db.addTrafficDelta(dWRx, dWTx, dMRx, dMTx, nowMs)
+                }
+            }
+            lastSyncedKernelSnap = currKernel
+            lastSyncedHourMs = hourStart
+            coreWifiRx = 0L
+            coreWifiTx = 0L
+            coreMobRx = 0L
+            coreMobTx = 0L
+            manualWifiRx = 0L
+            manualWifiTx = 0L
+            manualMobRx = 0L
+            manualMobTx = 0L
         }
     }
 
@@ -218,10 +251,6 @@ class CoreTrafficEngine(
     private val appPrevTotals = mutableMapOf<Int, Pair<Long, Long>>()
     private val appLastRange = mutableMapOf<String, TimeRange>()
 
-    /**
-     * پایش بهینه شبکه بدون بیدارباش روی نوسان آنتن وای‌فای:
-     * در onCapabilitiesChanged به هیچ عنوان تماس سیستمی Binder گرفته نمی‌شود (رفع یکی از عوامل اصلی مصرف باتری).
-     */
     fun registerNetworkObserver() {
         refreshNetworkStateNow()
         if (networkCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
@@ -236,7 +265,6 @@ class CoreTrafficEngine(
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                // فقط بررسی درون‌حافظه‌ای بدون هیچ فراخوانی Binder (جلوگیری از مصرف باتری هنگام تغییر RSSI وای‌فای)
                 val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 if (isVpn != cachedVpnActive) {
                     refreshNetworkStateNow()
@@ -654,8 +682,9 @@ class CoreTrafficEngine(
     }
 
     /**
-     * خواندن مستقیم و خالص از هسته سخت‌افزاری اندروید بدون اضافه کردن تخمین TrafficStats:
-     * جلوی هرگونه افزایش اضافه و برگشت عدد (نوسان) را صددرصد می‌گیرد.
+     * محاسبه خالص از کارت شبکه فیزیکی هسته اندروید (بدون هیچ تخمین اضافه TrafficStats):
+     * - برای امروز، ۲۴ ساعته، هفتگی و ماهانه: مستقیم از هسته اندروید
+     * - برای ساعت جاری: همگام‌سازی مستقیم تفاضل هسته در دیتابیس ساعتی (صفر امکان دوبارشماری)
      */
     fun queryCoreUsage(range: TimeRange): CombinedTraffic {
         val now = System.currentTimeMillis()
@@ -663,23 +692,26 @@ class CoreTrafficEngine(
         val hasKernel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             PermissionHelper.hasUsageStatsPermission(context)
 
-        if (range != TimeRange.HOURLY && hasKernel) {
+        if (hasKernel) {
+            if (range == TimeRange.HOURLY) {
+                val currSnap = readKernelCumulativeSnapshot(now)
+                if (currSnap != null) {
+                    LiveTrafficBridge.syncKernelDeltaToDb(db, currSnap, now)
+                }
+                val hourlyDb = db.queryRange("core_hourly", start, now)
+                return LiveTrafficBridge.stabilizeMonotonic(range, start, hourlyDb)
+            }
             val confirmed = queryOsDeviceStats(start, futureEnd)
             return LiveTrafficBridge.stabilizeMonotonic(range, start, confirmed)
         }
 
+        // اندروید ۵ یا حالت بدون دسترسی آمار هسته
         val dbConfirmed = db.queryRange("core_hourly", start, now)
-        val preview = LiveTrafficBridge.getCorePreview()
-        val combined = CombinedTraffic(
-            wifi = TrafficBytes(dbConfirmed.wifi.rxBytes + preview.wifi.rxBytes, dbConfirmed.wifi.txBytes + preview.wifi.txBytes),
-            mobile = TrafficBytes(dbConfirmed.mobile.rxBytes + preview.mobile.rxBytes, dbConfirmed.mobile.txBytes + preview.mobile.txBytes)
-        )
-        return LiveTrafficBridge.stabilizeMonotonic(range, start, combined)
+        return LiveTrafficBridge.stabilizeMonotonic(range, start, dbConfirmed)
     }
 
     /**
-     * محاسبه خالص و صددرصد قطعی شمارنده دستی از کارت شبکه فیزیکی هسته:
-     * بدون اضافه کردن تخمین TrafficStats — هرگز ۲۵ مگابایت نشان نمی‌دهد و هرگز ۵ مگابایت کم نمی‌کند!
+     * محاسبه صددرصد خالص و مستقیم شمارنده دستی از کارت شبکه فیزیکی هسته (بدون اضافه کردن هیچ تخمینی)
      */
     private fun queryManualSinceResetFromKernel(now: Long): CombinedTraffic? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
@@ -744,6 +776,13 @@ class CoreTrafficEngine(
             }.timeInMillis
         }
 
+        if (kernelSinceReset != null) {
+            val currSnap = readKernelCumulativeSnapshot(now)
+            if (currSnap != null) {
+                LiveTrafficBridge.syncKernelDeltaToDb(db, currSnap, now)
+            }
+        }
+
         val alignedResetWifi = TrafficDatabase.alignToHour(prefs.manualResetWifiAt)
         val alignedResetMob = TrafficDatabase.alignToHour(prefs.manualResetMobileAt)
         val wifiStart = maxOf(windowStart, alignedResetWifi)
@@ -763,11 +802,7 @@ class CoreTrafficEngine(
             return CombinedTraffic(wifi = wifiOut, mobile = mobOut)
         }
 
-        val preview = LiveTrafficBridge.getManualPreview()
-        return CombinedTraffic(
-            wifi = TrafficBytes(wifiPart.rxBytes + preview.wifi.rxBytes, wifiPart.txBytes + preview.wifi.txBytes),
-            mobile = TrafficBytes(mobilePart.rxBytes + preview.mobile.rxBytes, mobilePart.txBytes + preview.mobile.txBytes)
-        )
+        return CombinedTraffic(wifi = wifiPart, mobile = mobilePart)
     }
 
     fun queryCoreChartPoints(range: TimeRange): List<HourlyPoint> {
@@ -789,21 +824,21 @@ class CoreTrafficEngine(
     }
 
     private fun queryAccurateHourlyChart(startHourMillis: Long, count: Int, now: Long): List<HourlyPoint> {
+        val hasKernel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            PermissionHelper.hasUsageStatsPermission(context)
+
+        if (hasKernel) {
+            val currSnap = readKernelCumulativeSnapshot(now)
+            if (currSnap != null) {
+                LiveTrafficBridge.syncKernelDeltaToDb(db, currSnap, now)
+            }
+        }
+
         val localPoints = db.queryHourlyWindowLocal(startHourMillis, count)
-        val preview = LiveTrafficBridge.getCorePreview()
         val currentHourStart = TrafficDatabase.alignToHour(now)
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
-            return localPoints.map { pt ->
-                if (pt.hourStartMillis == currentHourStart) {
-                    pt.copy(
-                        wifiRx = pt.wifiRx + preview.wifi.rxBytes,
-                        wifiTx = pt.wifiTx + preview.wifi.txBytes,
-                        mobileRx = pt.mobileRx + preview.mobile.rxBytes,
-                        mobileTx = pt.mobileTx + preview.mobile.txBytes
-                    )
-                } else pt
-            }
+        if (!hasKernel) {
+            return localPoints
         }
 
         val endCal = Calendar.getInstance().apply {
@@ -856,26 +891,15 @@ class CoreTrafficEngine(
             }
 
             val locTotal = (loc?.wifiRx ?: 0L) + (loc?.wifiTx ?: 0L) + (loc?.mobileRx ?: 0L) + (loc?.mobileTx ?: 0L)
-            if (hStart == currentHourStart) {
+            if (hStart == currentHourStart || locTotal > 0L) {
                 result.add(
                     HourlyPoint(
                         hourStartMillis = hStart,
                         hourLabel = label,
-                        wifiRx = (loc?.wifiRx ?: 0L) + preview.wifi.rxBytes,
-                        wifiTx = (loc?.wifiTx ?: 0L) + preview.wifi.txBytes,
-                        mobileRx = (loc?.mobileRx ?: 0L) + preview.mobile.rxBytes,
-                        mobileTx = (loc?.mobileTx ?: 0L) + preview.mobile.txBytes
-                    )
-                )
-            } else if (locTotal > 0L) {
-                result.add(
-                    HourlyPoint(
-                        hourStartMillis = hStart,
-                        hourLabel = label,
-                        wifiRx = loc!!.wifiRx,
-                        wifiTx = loc.wifiTx,
-                        mobileRx = loc.mobileRx,
-                        mobileTx = loc.mobileTx
+                        wifiRx = loc?.wifiRx ?: 0L,
+                        wifiTx = loc?.wifiTx ?: 0L,
+                        mobileRx = loc?.mobileRx ?: 0L,
+                        mobileTx = loc?.mobileTx ?: 0L
                     )
                 )
             } else {
