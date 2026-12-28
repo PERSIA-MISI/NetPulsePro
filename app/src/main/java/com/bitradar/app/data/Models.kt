@@ -1,4 +1,4 @@
-// BitRadar v2.5
+// BitRadar v2.6
 package com.bitradar.app.data
 
 enum class AppLanguage { EN, FA, AR, HI, ZH, FR, DE, ES }
@@ -152,7 +152,7 @@ data class TestServer(
 
 data class SpeedTestConfig(
     val mode: SpeedTestMode = SpeedTestMode.BOTH,
-    val sizeMb: Int = 50,
+    val sizeMb: Int = 20,
     val connections: Int = 4,
     val serverId: String = "auto_iran",
     val customHost: String = "8.8.8.8",
@@ -176,10 +176,16 @@ data class SpeedTestState(
     val distanceKm: Int? = null,
     val progress: Float = 0f,
     val pingMs: Double = 0.0,
+    val pingMinMs: Double = 0.0,
+    val pingMaxMs: Double = 0.0,
     val jitterMs: Double = 0.0,
     val packetLossPercent: Double = 0.0,
     val downloadBytesPerSec: Long = 0L,
+    val downloadMinBps: Long = 0L,
+    val downloadMaxBps: Long = 0L,
     val uploadBytesPerSec: Long = 0L,
+    val uploadMinBps: Long = 0L,
+    val uploadMaxBps: Long = 0L,
     val currentBytesPerSec: Long = 0L,
     val isVpnActive: Boolean = false,
     val errorMessage: String? = null
