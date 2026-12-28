@@ -1,4 +1,4 @@
-// BitRadar v2.5
+// BitRadar v2.6
 package com.bitradar.app.service
 
 import android.app.Notification
@@ -28,6 +28,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
@@ -131,7 +132,6 @@ class TrafficMonitorService : Service() {
     @Volatile private var isScreenInteractive: Boolean = true
     @Volatile private var configRevision: Long = 1L
 
-    // مقادیر صحیح کش‌شده برای مقایسه فوق‌سریع بدون هیچ تخصیص String (کاهش چشمگیر مصرف باتری و GC)
     @Volatile private var prevOverlayRxBucket: Long = -1L
     @Volatile private var prevOverlayTxBucket: Long = -1L
     @Volatile private var prevOverlayRev: Long = -1L
@@ -161,9 +161,7 @@ class TrafficMonitorService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     isScreenInteractive = true
-                    if (!displayConfig.hybridModeActive) {
-                        engine.registerNetworkObserver()
-                    }
+                    engine.registerNetworkObserver()
                     invalidateRenderCache()
                     wakeChannel.trySend(Unit)
                 }
@@ -195,7 +193,7 @@ class TrafficMonitorService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         isScreenInteractive = runCatching { powerManager.isInteractive }.getOrDefault(true)
 
-        if (isScreenInteractive && !displayConfig.hybridModeActive) {
+        if (isScreenInteractive) {
             engine.registerNetworkObserver()
         }
 
@@ -236,6 +234,7 @@ class TrafficMonitorService : Service() {
             PermissionHelper.hasUsageStatsPermission(this)
         val isHybrid = displayConfig.hybridModeActive || action == ACTION_HYBRID_MODE
 
+        // خروج کامل: توقف مطلق سرویس، حذف نمایشگر شناور و پاک کردن اعلان
         if (action == ACTION_STOP) {
             ensureForegroundStarted(buildSilentBackgroundNotification())
             removeFloatingOverlay()
@@ -246,11 +245,18 @@ class TrafficMonitorService : Service() {
             return START_NOT_STICKY
         }
 
+        val showOverlay = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
+
+        // حالت هیبریدی فوق‌کم‌مصرف (متفاوت از خروج کامل):
+        // ۱- نمایشگر شناور رنگی بالای صفحه را حفظ می‌کند (در صورت روشن بودن)
+        // ۲- تمام بخش‌های اضافی (اعلان سرعت کنار ساعت، ویجت، گراف ۶۰ ثانیه‌ای، همگام‌سازی پس‌زمینه) را فریز می‌کند
+        // ۳- اگر نمایشگر شناور خاموش بود و روی اندروید ۶+ هستیم، سرویس کامل می‌خوابد چون هسته سخت‌افزاری می‌شمارد
         if (isHybrid) {
-            removeFloatingOverlay()
-            engine.unregisterNetworkObserver()
-            if (hasKernelStats && !prefs.alarmConfig.enabled) {
+            isServiceRunning = true
+            invalidateRenderCache()
+            if (!showOverlay && hasKernelStats && !prefs.alarmConfig.enabled) {
                 ensureForegroundStarted(buildSilentBackgroundNotification())
+                removeFloatingOverlay()
                 isServiceRunning = false
                 stopForeground(true)
                 runCatching { notifManager.cancel(LIVE_NOTIF_ID) }
@@ -261,6 +267,11 @@ class TrafficMonitorService : Service() {
             ensureForegroundStarted(silentNotif)
             runCatching { notifManager.notify(LIVE_NOTIF_ID, silentNotif) }
             lastRenderedStatusBarEnabled = false
+            if (showOverlay) {
+                syncFloatingOverlay(lastRxBps, lastTxBps, lastVpnActive, forceUpdate = true)
+            } else {
+                removeFloatingOverlay()
+            }
             wakeChannel.trySend(Unit)
             startMonitoringLoop()
             return START_STICKY
@@ -268,7 +279,6 @@ class TrafficMonitorService : Service() {
 
         val hasNotifPerm = PermissionHelper.hasNotificationPermission(this)
         val showStatusBar = displayConfig.statusBarSpeedEnabled && hasNotifPerm
-        val showOverlay = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
         val needLegacyRecorder = !hasKernelStats
 
         if (!showStatusBar && !showOverlay && !hasActiveWidgets(force = true) && !needLegacyRecorder) {
@@ -335,6 +345,11 @@ class TrafficMonitorService : Service() {
             }.getOrDefault(
                 PhysicalCounterSample(false, false, 0L, 0L, 0L, 0L, 0L, 0L)
             )
+            // ساعت یکنواخت دقیق برای جلوگیری از خطای تقسیم زمان و جهش‌های کاذب سرعت (مثل ۱ مگ -> ۶ مگ)
+            var prevSampleElapsedMs: Long = SystemClock.elapsedRealtime()
+            var smoothedRxBps = 0.0
+            var smoothedTxBps = 0.0
+
             var prevKernelSnap: KernelCumulativeSnapshot? = if (hasKernelStats) {
                 runCatching {
                     engine.ensureManualKernelBaseline()
@@ -358,8 +373,9 @@ class TrafficMonitorService : Service() {
                 val isHybridNow = displayConfig.hybridModeActive
                 val screenOn = isScreenInteractive
                 val uiVisible = isUiObserving
+                val overlayOn = isFloatingOverlayEnabled(this@TrafficMonitorService) && canDrawOverlays(this@TrafficMonitorService)
 
-                // خواب مطلق در زمان خاموشی صفحه (۰٪ بیدارباش پردازنده)
+                // خواب مطلق هنگام خاموشی صفحه (۰٪ مصرف باتری)
                 if (!screenOn) {
                     if (!hasKernelStats && trafficSinceSyncBytes > 0L) {
                         val currS = engine.readPhysicalCounterSample()
@@ -369,23 +385,34 @@ class TrafficMonitorService : Service() {
                                 db.addTrafficDelta(d.wifi.rxBytes, d.wifi.txBytes, d.mobile.rxBytes, d.mobile.txBytes)
                             }
                             prevSample = currS
+                            prevSampleElapsedMs = SystemClock.elapsedRealtime()
                         }
                         trafficSinceSyncBytes = 0L
                     }
                     wasScreenOff = true
+                    smoothedRxBps = 0.0
+                    smoothedTxBps = 0.0
                     wakeChannel.receive()
                     continue
                 }
 
+                // زمان‌بندی فوق‌بهینه باتری:
+                // - در حالت هیبریدی با نمایشگر شناور: ۳ ثانیه هنگام فعالیت و ۸ ثانیه هنگام بیکاری
+                // - در حالت عادی خارج از برنامه: ۲ ثانیه (یا تنظیم کاربر) هنگام فعالیت، و تا ۸ ثانیه هنگام بیکاری
+                // - داخل برنامه (گراف ۶۰ ثانیه‌ای): ۱ ثانیه
                 val configuredSec = displayConfig.refreshInterval.seconds.coerceAtLeast(1)
                 val sleepDurationMs = when {
-                    isHybridNow -> 30_000L
                     wasScreenOff -> 300L
+                    isHybridNow -> when {
+                        !overlayOn -> 30_000L
+                        idleZeroStreak >= 2 -> 8000L
+                        else -> maxOf(3000L, configuredSec * 1000L)
+                    }
                     uiVisible -> 1000L
-                    idleZeroStreak >= 2 -> maxOf(5000L, configuredSec * 1000L)
+                    idleZeroStreak >= 4 -> maxOf(8000L, configuredSec * 1000L)
+                    idleZeroStreak >= 2 -> maxOf(4000L, configuredSec * 1000L)
                     else -> configuredSec * 1000L
                 }
-                val loopStartMs = System.currentTimeMillis()
 
                 if (sleepDurationMs <= 1000L && !wasScreenOff) {
                     delay(sleepDurationMs)
@@ -397,10 +424,18 @@ class TrafficMonitorService : Service() {
 
                 try {
                     val now = System.currentTimeMillis()
-                    val elapsedSec = ((now - loopStartMs) / 1000.0).coerceAtLeast(0.5)
+                    val currElapsedMs = SystemClock.elapsedRealtime()
+                    val dtMs = (currElapsedMs - prevSampleElapsedMs).coerceAtLeast(1L)
                     val wokeFromScreenOff = wasScreenOff
                     wasScreenOff = false
 
+                    // اگر بیدارباش خیلی زود (کمتر از ۵۰۰ میلی‌ثانیه) اتفاق افتاد، نمونه را بدون محاسبه سرعت تازه کن
+                    // این دقیقاً ریشه باگ جهش ۶ برابری سرعت هنگام بیدارباش‌های لحظه‌ای بود!
+                    if (dtMs < 500L && !wokeFromScreenOff) {
+                        continue
+                    }
+
+                    val elapsedSec = dtMs / 1000.0
                     val currSample = engine.readPhysicalCounterSample()
                     val vpnActive = engine.isVpnActive()
                     val activeNet = engine.getActivePhysicalNetwork()
@@ -411,6 +446,7 @@ class TrafficMonitorService : Service() {
                     if (currSample.valid) {
                         if (!prevSample.valid || prevSample.fromProcNetDev != currSample.fromProcNetDev) {
                             prevSample = currSample
+                            prevSampleElapsedMs = currElapsedMs
                         } else {
                             val cleanDeltas = engine.computeCleanLiveDeltas(
                                 prev = prevSample,
@@ -427,6 +463,7 @@ class TrafficMonitorService : Service() {
                                 rawWifiTxSinceFlush = 0L
                             }
                             prevSample = currSample
+                            prevSampleElapsedMs = currElapsedMs
 
                             deltaRx = cleanDeltas.totalRx
                             deltaTx = cleanDeltas.totalTx
@@ -443,14 +480,41 @@ class TrafficMonitorService : Service() {
                                     mobileTxDelta = cleanDeltas.mobile.txBytes,
                                     nowMillis = now
                                 )
-                            } else if (hasKernelStats && sumDelta > 0L && uiVisible) {
-                                LiveTrafficBridge.addUnflushedPreview(cleanDeltas)
                             }
                         }
                     }
 
-                    val showStatusBarNow = !isHybridNow &&
-                        displayConfig.statusBarSpeedEnabled &&
+                    // در حالت هیبریدی: فقط نمایشگر شناور رنگی (اگر روشن است) با حداقل مصرف به‌روز می‌شود و بقیه بخش‌ها فریز هستند
+                    if (isHybridNow) {
+                        val rawRxBps = if (wokeFromScreenOff) 0L else (deltaRx / elapsedSec).toLong()
+                        val rawTxBps = if (wokeFromScreenOff) 0L else (deltaTx / elapsedSec).toLong()
+                        val isIdle = (rawRxBps + rawTxBps) < 512L
+                        if (isIdle) {
+                            if (idleZeroStreak < 100) idleZeroStreak++
+                            smoothedRxBps = 0.0
+                            smoothedTxBps = 0.0
+                        } else {
+                            idleZeroStreak = 0
+                            smoothedRxBps = if (smoothedRxBps <= 0.0) rawRxBps.toDouble() else smoothedRxBps * 0.4 + rawRxBps * 0.6
+                            smoothedTxBps = if (smoothedTxBps <= 0.0) rawTxBps.toDouble() else smoothedTxBps * 0.4 + rawTxBps * 0.6
+                        }
+                        if (overlayOn) {
+                            val dispRx = if (smoothedRxBps < 512.0) 0L else smoothedRxBps.toLong()
+                            val dispTx = if (smoothedTxBps < 512.0) 0L else smoothedTxBps.toLong()
+                            val rxB = speedDisplayBucket(dispRx)
+                            val txB = speedDisplayBucket(dispTx)
+                            val revNow = configRevision
+                            if (rxB != prevOverlayRxBucket || txB != prevOverlayTxBucket || revNow != prevOverlayRev) {
+                                prevOverlayRxBucket = rxB
+                                prevOverlayTxBucket = txB
+                                prevOverlayRev = revNow
+                                syncFloatingOverlay(dispRx, dispTx, vpnActive, forceUpdate = false)
+                            }
+                        }
+                        continue
+                    }
+
+                    val showStatusBarNow = displayConfig.statusBarSpeedEnabled &&
                         PermissionHelper.hasNotificationPermission(this@TrafficMonitorService)
                     val widgetsActive = hasActiveWidgets()
                     val alarmActive = prefs.alarmConfig.enabled
@@ -508,19 +572,23 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    if (isHybridNow) {
-                        continue
-                    }
+                    // محاسبه دقیق سرعت لحظه‌ای با هموارسازی ملایم (حذف جهش‌های کاذب بافر هسته)
+                    val rawRxBps = if (wokeFromScreenOff) 0L else (deltaRx / elapsedSec).toLong()
+                    val rawTxBps = if (wokeFromScreenOff) 0L else (deltaTx / elapsedSec).toLong()
 
-                    val secRxBps = if (wokeFromScreenOff) 0L else (deltaRx / elapsedSec).toLong()
-                    val secTxBps = if (wokeFromScreenOff) 0L else (deltaTx / elapsedSec).toLong()
-
-                    val isEffectivelyIdle = (secRxBps + secTxBps) < 512L
+                    val isEffectivelyIdle = (rawRxBps + rawTxBps) < 512L
                     if (isEffectivelyIdle) {
                         if (idleZeroStreak < 100) idleZeroStreak++
+                        smoothedRxBps = 0.0
+                        smoothedTxBps = 0.0
                     } else {
                         idleZeroStreak = 0
+                        smoothedRxBps = if (smoothedRxBps <= 0.0) rawRxBps.toDouble() else smoothedRxBps * 0.35 + rawRxBps * 0.65
+                        smoothedTxBps = if (smoothedTxBps <= 0.0) rawTxBps.toDouble() else smoothedTxBps * 0.35 + rawTxBps * 0.65
                     }
+
+                    val secRxBps = smoothedRxBps.toLong().coerceAtLeast(0L)
+                    val secTxBps = smoothedTxBps.toLong().coerceAtLeast(0L)
 
                     val stepCount = if (wokeFromScreenOff) 1 else elapsedSec.toInt().coerceIn(1, 4)
                     pushPulseSample(secRxBps, secTxBps, stepCount)
@@ -617,11 +685,13 @@ class TrafficMonitorService : Service() {
 
     @Suppress("DEPRECATION")
     private fun syncFloatingOverlay(rxBps: Long, txBps: Long, vpnActive: Boolean, forceUpdate: Boolean) {
-        val shouldShow = !displayConfig.hybridModeActive && isFloatingOverlayEnabled(this) && canDrawOverlays(this)
+        val shouldShow = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
         val baseX = displayConfig.floatingRightX
         val baseY = displayConfig.floatingTopY
         val autoShift = displayConfig.autoShiftNearCamera
-        val liveIconActive = displayConfig.statusBarSpeedEnabled && PermissionHelper.hasNotificationPermission(this)
+        val liveIconActive = !displayConfig.hybridModeActive &&
+            displayConfig.statusBarSpeedEnabled &&
+            PermissionHelper.hasNotificationPermission(this)
 
         mainHandler.post {
             if (!shouldShow) {
@@ -926,10 +996,10 @@ class TrafficMonitorService : Service() {
             else -> if (isHybrid) "BitRadar • Hybrid Low-Power" else "BitRadar Running"
         }
         val body = when (lang) {
-            AppLanguage.FA -> "رصد فوق‌کم‌مصرف هسته و شمارنده دستی"
+            AppLanguage.FA -> "نمایشگر سرعت و رصد فوق‌کم‌مصرف فعال است"
             AppLanguage.AR -> "مراقبة فائقة التوفير للنواة والعداد اليدوي"
-            AppLanguage.ZH -> "超低功耗追踪核心与手动流量"
-            else -> "Ultra-low-power Core & Manual tracking"
+            AppLanguage.ZH -> "超低功耗悬浮网速与核心流量追踪"
+            else -> "Ultra-low-power speed & Core tracking"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_SILENT_BG)
@@ -1290,10 +1360,11 @@ class TrafficMonitorService : Service() {
             val prefs = PrefsManager(context)
             dc.hybridModeActive = true
 
+            val showOverlay = isFloatingOverlayEnabled(context) && canDrawOverlays(context)
             val hasKernelStats = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                 PermissionHelper.hasUsageStatsPermission(context)
 
-            if (hasKernelStats && !prefs.alarmConfig.enabled) {
+            if (!showOverlay && hasKernelStats && !prefs.alarmConfig.enabled) {
                 if (isServiceRunning) {
                     stop(context)
                 }
