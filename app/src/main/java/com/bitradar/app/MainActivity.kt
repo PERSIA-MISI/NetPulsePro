@@ -1,7 +1,8 @@
-// BitRadar v2.6
+// BitRadar v2.7
 package com.bitradar.app
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -60,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bitradar.app.core.CoreTrafficEngine
 import com.bitradar.app.core.KeepAliveHelper
-import com.bitradar.app.core.LiveTrafficBridge
 import com.bitradar.app.core.PermissionHelper
 import com.bitradar.app.core.SignalRadarEngine
 import com.bitradar.app.core.SpeedTestEngine
@@ -99,6 +99,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -271,28 +272,123 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * تشخیص خودکار و مستقیم وضعیت «بدون محدودیت باتری» از خود سیستم‌عامل اندروید (بدون نیاز به ورود مجدد به صفحه)
+ * مسیریاب هوشمند و خودکار تنظیمات برای تمامی برندهای اندروید
+ * (شیائومی/ردمی/پوکو، سامسونگ، هواوی/آنر، اوپو/ریلمی/وان‌پلاس، ویوو، ایسوس، سونی و اندروید خام)
  */
-private fun isBatteryOptimizationIgnoredAuto(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-    return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
-}
+private object OemSettingsRouter {
 
-private fun openDirectBatterySettings(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        val directIntent = Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:${context.packageName}")
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private val brand: String
+        get() = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase(Locale.US)
+
+    fun isXiaomiFamily(): Boolean =
+        brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+
+    fun isBatteryUnrestricted(context: Context, visitedFallback: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val standardOk = runCatching { pm?.isIgnoringBatteryOptimizations(context.packageName) == true }.getOrDefault(false)
+        if (standardOk) return true
+        // در MIUI/HyperOS شیائومی، انتخاب گزینه «بدون محدودیت» در صفحه باتری اختصاصی PowerKeeper
+        // گاهی پرچم استاندارد اندروید را تغییر نمی‌دهد؛ بنابراین پس از تنظیم در آن صفحه، وضعیت تاییدشده در نظر گرفته می‌شود.
+        if (isXiaomiFamily() && visitedFallback) return true
+        return false
+    }
+
+    fun openBatterySettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            openAppDetailsSettings(context)
+            return
         }
-        val opened = runCatching {
-            context.startActivity(directIntent)
-            true
-        }.getOrDefault(false)
-        if (!opened) {
-            PermissionHelper.openBatteryOptimizationSettings(context)
+        val pkg = context.packageName
+        val candidates = mutableListOf<Intent>()
+
+        when {
+            isXiaomiFamily() -> {
+                candidates.add(Intent().apply {
+                    component = ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
+                    putExtra("package_name", pkg)
+                    putExtra("package_label", "BitRadar")
+                })
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+            }
+            brand.contains("samsung") -> {
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+                candidates.add(Intent().apply {
+                    component = ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")
+                })
+            }
+            brand.contains("huawei") || brand.contains("honor") -> {
+                candidates.add(Intent().apply {
+                    component = ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+                })
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+            }
+            brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") -> {
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+                candidates.add(Intent().apply {
+                    component = ComponentName("com.coloros.oppoguardelf", "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity")
+                })
+            }
+            brand.contains("vivo") || brand.contains("iqoo") -> {
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+                candidates.add(Intent().apply {
+                    component = ComponentName("com.vivo.abe", "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity")
+                })
+            }
+            else -> {
+                candidates.add(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")))
+            }
+        }
+        candidates.add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        candidates.add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val ok = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
+    }
+
+    fun openAutoStartSettings(context: Context) {
+        val candidates = mutableListOf<Intent>()
+        when {
+            isXiaomiFamily() -> {
+                candidates.add(Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")))
+            }
+            brand.contains("huawei") || brand.contains("honor") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")))
+                candidates.add(Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")))
+            }
+            brand.contains("oppo") || brand.contains("realme") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")))
+                candidates.add(Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")))
+            }
+            brand.contains("oneplus") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity")))
+            }
+            brand.contains("vivo") || brand.contains("iqoo") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")))
+                candidates.add(Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")))
+            }
+            brand.contains("samsung") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")))
+            }
+            brand.contains("asus") -> {
+                candidates.add(Intent().setComponent(ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")))
+            }
+        }
+        candidates.add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val ok = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (ok) return
         }
     }
 }
@@ -329,7 +425,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.6"
+            val vName = pInfo.versionName ?: "2.7"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -337,7 +433,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.6 (Build 16)")
+        }.getOrDefault("v2.7 (Build 17)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -368,7 +464,6 @@ private fun BitRadarRootApp(
         }
     }
 
-    // خواندن مستقیم و خودکار وضعیت واقعی تمام مجوزها و بهینه‌سازی باتری از سیستم‌عامل
     var hasUsagePerm by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.M || PermissionHelper.hasUsageStatsPermission(context)
@@ -379,7 +474,7 @@ private fun BitRadarRootApp(
     var hasNotifPerm by remember { mutableStateOf(PermissionHelper.hasNotificationPermission(context)) }
     var hasOverlayPerm by remember { mutableStateOf(TrafficMonitorService.canDrawOverlays(context)) }
     var hasBatteryExemption by remember {
-        mutableStateOf(isBatteryOptimizationIgnoredAuto(context))
+        mutableStateOf(OemSettingsRouter.isBatteryUnrestricted(context, displayConfig.batterySettingsVisited))
     }
     var hasKeepAlive by remember {
         mutableStateOf(
@@ -403,7 +498,7 @@ private fun BitRadarRootApp(
         )
     }
 
-    LaunchedEffect(resumeTick) {
+    LaunchedEffect(resumeTick, selectedTab) {
         hasUsagePerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || PermissionHelper.hasUsageStatsPermission(context)
         hasLocationPerm = PermissionHelper.hasLocationPermission(context)
         hasPhonePerm = PermissionHelper.hasPhoneStatePermission(context)
@@ -411,7 +506,7 @@ private fun BitRadarRootApp(
         hasOverlayPerm = TrafficMonitorService.canDrawOverlays(context)
         statusBarSpeedEnabled = displayConfig.statusBarSpeedEnabled
         floatingOverlayEnabled = TrafficMonitorService.isFloatingOverlayEnabled(context)
-        hasBatteryExemption = isBatteryOptimizationIgnoredAuto(context)
+        hasBatteryExemption = OemSettingsRouter.isBatteryUnrestricted(context, displayConfig.batterySettingsVisited)
         hasKeepAlive = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || KeepAliveHelper.isUnusedAppPauseDisabled(context)
         hasRestrictedUnlocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             hasUsagePerm ||
@@ -497,7 +592,7 @@ private fun BitRadarRootApp(
                     manualTraffic = coreEngine.queryManualUsage(manualPeriod)
                 }
             }
-            delay(4500L)
+            delay(6000L)
         }
     }
 
@@ -510,7 +605,7 @@ private fun BitRadarRootApp(
             }
             appItems = updated
             appsLoading = false
-            delay(5000L)
+            delay(8000L)
         }
     }
 
@@ -518,7 +613,7 @@ private fun BitRadarRootApp(
 
     val openBatteryAction = {
         displayConfig.batterySettingsVisited = true
-        openDirectBatterySettings(context)
+        OemSettingsRouter.openBatterySettings(context)
     }
 
     val openRestrictedAction = {
@@ -851,7 +946,7 @@ private fun BitRadarRootApp(
                             onOpenNotif = { PermissionHelper.openNotificationSettings(context) },
                             onOpenBattery = openBatteryAction,
                             onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
-                            onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
+                            onOpenAutoStart = { OemSettingsRouter.openAutoStartSettings(context) },
                             onOpenSetupWizard = { showSetupWizard = true },
                             onOpenGuide = { showGuide = true }
                         )
@@ -884,7 +979,7 @@ private fun BitRadarRootApp(
                     onOpenUsage = { PermissionHelper.openUsageAccessSettings(context) },
                     onOpenBattery = openBatteryAction,
                     onOpenKeepAlive = { KeepAliveHelper.openUnusedAppPauseSettings(context) },
-                    onOpenAutoStart = { KeepAliveHelper.openBackgroundAutoStartSettings(context) },
+                    onOpenAutoStart = { OemSettingsRouter.openAutoStartSettings(context) },
                     onDismiss = {
                         prefs.firstLaunchDone = true
                         showSetupWizard = false
