@@ -1,4 +1,4 @@
-// BitRadar v2.5
+// BitRadar v2.6
 package com.bitradar.app
 
 import android.Manifest
@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -51,7 +52,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -163,7 +163,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // با باز شدن مستقیم برنامه، حالت هیبریدی به حالت عادی برمی‌گردد
         displayConfig.hybridModeActive = false
         coreEngine.ensureManualKernelBaseline()
         TrafficMonitorService.syncServiceLifecycle(this)
@@ -271,6 +270,33 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * تشخیص خودکار و مستقیم وضعیت «بدون محدودیت باتری» از خود سیستم‌عامل اندروید (بدون نیاز به ورود مجدد به صفحه)
+ */
+private fun isBatteryOptimizationIgnoredAuto(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+}
+
+private fun openDirectBatterySettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val directIntent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(directIntent)
+            true
+        }.getOrDefault(false)
+        if (!opened) {
+            PermissionHelper.openBatteryOptimizationSettings(context)
+        }
+    }
+}
+
 private fun openAppDetailsSettings(context: Context) {
     val intent = Intent(
         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -303,7 +329,7 @@ private fun BitRadarRootApp(
     val appVersionLabel = remember(context) {
         runCatching {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            val vName = pInfo.versionName ?: "2.5"
+            val vName = pInfo.versionName ?: "2.6"
             val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 pInfo.longVersionCode
             } else {
@@ -311,7 +337,7 @@ private fun BitRadarRootApp(
                 pInfo.versionCode.toLong()
             }
             "v$vName (Build $vCode)"
-        }.getOrDefault("v2.5 (Build 15)")
+        }.getOrDefault("v2.6 (Build 16)")
     }
 
     var language by remember { mutableStateOf(prefs.language) }
@@ -342,7 +368,7 @@ private fun BitRadarRootApp(
         }
     }
 
-    // روی اندروید ۵ (API < 23) نیازی به دسترسی UsageStats نیست و از /proc/net/dev و TrafficStats مستقیم خوانده می‌شود
+    // خواندن مستقیم و خودکار وضعیت واقعی تمام مجوزها و بهینه‌سازی باتری از سیستم‌عامل
     var hasUsagePerm by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.M || PermissionHelper.hasUsageStatsPermission(context)
@@ -353,10 +379,7 @@ private fun BitRadarRootApp(
     var hasNotifPerm by remember { mutableStateOf(PermissionHelper.hasNotificationPermission(context)) }
     var hasOverlayPerm by remember { mutableStateOf(TrafficMonitorService.canDrawOverlays(context)) }
     var hasBatteryExemption by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
-        )
+        mutableStateOf(isBatteryOptimizationIgnoredAuto(context))
     }
     var hasKeepAlive by remember {
         mutableStateOf(
@@ -367,6 +390,7 @@ private fun BitRadarRootApp(
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 hasUsagePerm ||
+                hasOverlayPerm ||
                 displayConfig.restrictedSettingsVisited
         )
     }
@@ -387,11 +411,11 @@ private fun BitRadarRootApp(
         hasOverlayPerm = TrafficMonitorService.canDrawOverlays(context)
         statusBarSpeedEnabled = displayConfig.statusBarSpeedEnabled
         floatingOverlayEnabled = TrafficMonitorService.isFloatingOverlayEnabled(context)
-        hasBatteryExemption = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            PermissionHelper.isIgnoringBatteryOptimizations(context, displayConfig.batterySettingsVisited)
+        hasBatteryExemption = isBatteryOptimizationIgnoredAuto(context)
         hasKeepAlive = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || KeepAliveHelper.isUnusedAppPauseDisabled(context)
         hasRestrictedUnlocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             hasUsagePerm ||
+            hasOverlayPerm ||
             displayConfig.restrictedSettingsVisited
         floatingRightX = displayConfig.floatingRightX
         floatingTopY = displayConfig.floatingTopY
@@ -421,7 +445,6 @@ private fun BitRadarRootApp(
 
     var manualRefreshCounter by remember { mutableIntStateOf(0) }
 
-    // تغذیه گراف زنده ۶۰ ثانیه‌ای هنگام حضور در تب هسته/شمارنده وقتی سرویس خاموش است
     LaunchedEffect(isAppForeground, selectedTab, statusBarSpeedEnabled, floatingOverlayEnabled) {
         if (!isAppForeground || (selectedTab != 0 && selectedTab != 1)) return@LaunchedEffect
         delay(300L)
@@ -429,9 +452,12 @@ private fun BitRadarRootApp(
 
         withContext(Dispatchers.IO) {
             var prev = coreEngine.readPhysicalCounterSample()
+            var prevElapsed = android.os.SystemClock.elapsedRealtime()
             val legacyApi = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
             while (isActive && !TrafficMonitorService.isServiceRunning) {
                 delay(1000L)
+                val currElapsed = android.os.SystemClock.elapsedRealtime()
+                val dtSec = ((currElapsed - prevElapsed) / 1000.0).coerceAtLeast(0.8)
                 val curr = coreEngine.readPhysicalCounterSample()
                 val vpn = coreEngine.isVpnActive()
                 val net = coreEngine.getActivePhysicalNetwork()
@@ -439,17 +465,16 @@ private fun BitRadarRootApp(
                     val deltas = coreEngine.computeCleanLiveDeltas(prev, curr, vpn)
                     if (legacyApi && deltas.grandTotal > 0L) {
                         db.addTrafficDelta(deltas.wifi.rxBytes, deltas.wifi.txBytes, deltas.mobile.rxBytes, deltas.mobile.txBytes)
-                    } else {
-                        LiveTrafficBridge.addUnflushedPreview(deltas)
                     }
                     TrafficMonitorService.pushInAppLiveSample(
-                        rxBps = deltas.totalRx,
-                        txBps = deltas.totalTx,
+                        rxBps = (deltas.totalRx / dtSec).toLong(),
+                        txBps = (deltas.totalTx / dtSec).toLong(),
                         activeNet = net,
                         vpnActive = vpn
                     )
                 }
                 prev = curr
+                prevElapsed = currElapsed
             }
         }
     }
@@ -493,7 +518,7 @@ private fun BitRadarRootApp(
 
     val openBatteryAction = {
         displayConfig.batterySettingsVisited = true
-        PermissionHelper.openBatteryOptimizationSettings(context)
+        openDirectBatterySettings(context)
     }
 
     val openRestrictedAction = {
@@ -878,9 +903,6 @@ private fun BitRadarRootApp(
     }
 }
 
-/**
- * نوار پایین با آیکون‌های برداری (Canvas) اختصاصی برای نمایش ۱۰۰٪ شفاف روی اندروید ۵ تا ۱۵
- */
 @Composable
 private fun GlassBottomNavBar(
     labels: List<String>,
@@ -951,7 +973,6 @@ private fun NavVectorIcon(index: Int, tint: Color) {
         val sw = 1.6.dp.toPx()
         when (index) {
             0 -> {
-                // صاعقه (هسته)
                 val path = Path().apply {
                     moveTo(w * 0.58f, h * 0.06f)
                     lineTo(w * 0.20f, h * 0.55f)
@@ -964,7 +985,6 @@ private fun NavVectorIcon(index: Int, tint: Color) {
                 drawPath(path, color = tint)
             }
             1 -> {
-                // شمارنده قابل ریست (حلقه پیکان)
                 drawArc(
                     color = tint,
                     startAngle = 40f,
@@ -978,7 +998,6 @@ private fun NavVectorIcon(index: Int, tint: Color) {
                 drawLine(tint, Offset(w * 0.62f, h * 0.30f), Offset(w * 0.84f, h * 0.36f), sw, StrokeCap.Round)
             }
             2 -> {
-                // شبکه ۴ مربعی (برنامه‌ها)
                 val gap = w * 0.12f
                 val cell = (w - gap * 3f) / 2f
                 val cr = CornerRadius(2.dp.toPx(), 2.dp.toPx())
@@ -988,7 +1007,6 @@ private fun NavVectorIcon(index: Int, tint: Color) {
                 drawRoundRect(tint, Offset(gap * 2 + cell, gap * 2 + cell), Size(cell, cell), cr, style = Stroke(sw))
             }
             3 -> {
-                // کیلومترشمار (تست سرعت)
                 drawArc(
                     color = tint,
                     startAngle = 150f,
@@ -1002,13 +1020,11 @@ private fun NavVectorIcon(index: Int, tint: Color) {
                 drawCircle(tint, radius = 1.8.dp.toPx(), center = Offset(w * 0.50f, h * 0.56f))
             }
             4 -> {
-                // امواج رادار
                 drawCircle(tint, radius = 2.dp.toPx(), center = Offset(w * 0.5f, h * 0.5f))
                 drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(sw * 0.85f))
                 drawCircle(tint, radius = w * 0.44f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(sw * 0.75f))
             }
             else -> {
-                // چرخ‌دنده (تنظیمات)
                 val cx = w / 2f
                 val cy = h / 2f
                 drawCircle(tint, radius = w * 0.20f, center = Offset(cx, cy), style = Stroke(sw))
