@@ -1,4 +1,4 @@
-// BitRadar v2.6
+// BitRadar v2.7
 package com.bitradar.app.core
 
 import android.os.Build
@@ -23,6 +23,7 @@ import java.io.DataOutputStream
 import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -116,8 +117,8 @@ class SpeedTestEngine {
             lon = 51.3347,
             isIran = true,
             pingHost = "mirror.shatel.ir",
-            pingPort = 443,
-            downloadUrl = "https://mirror.shatel.ir/ubuntu/ls-lR.gz",
+            pingPort = 80,
+            downloadUrl = "http://mirror.shatel.ir/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
         TestServer(
@@ -132,8 +133,8 @@ class SpeedTestEngine {
             lon = 51.4010,
             isIran = true,
             pingHost = "mirror.hostiran.ir",
-            pingPort = 443,
-            downloadUrl = "https://mirror.hostiran.ir/ubuntu/ls-lR.gz",
+            pingPort = 80,
+            downloadUrl = "http://mirror.hostiran.ir/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
         TestServer(
@@ -148,8 +149,8 @@ class SpeedTestEngine {
             lon = 51.4231,
             isIran = true,
             pingHost = "ir.archive.ubuntu.com",
-            pingPort = 443,
-            downloadUrl = "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
+            pingPort = 80,
+            downloadUrl = "http://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
             uploadUrl = "https://speed.cloudflare.com/__up"
         ),
         TestServer(
@@ -269,56 +270,17 @@ class SpeedTestEngine {
     private val cfColoMap: Map<String, ColoLocation> = mapOf(
         "FRA" to ColoLocation("فرانکفورت", "Frankfurt", "آلمان", "Germany", 50.1109, 8.6821),
         "MUC" to ColoLocation("مونیخ", "Munich", "آلمان", "Germany", 48.1351, 11.5820),
-        "DUS" to ColoLocation("دوسلدورف", "Dusseldorf", "آلمان", "Germany", 51.2277, 6.7735),
-        "HAM" to ColoLocation("هامبورگ", "Hamburg", "آلمان", "Germany", 53.5511, 9.9937),
-        "TXL" to ColoLocation("برلین", "Berlin", "آلمان", "Germany", 52.5200, 13.4050),
         "AMS" to ColoLocation("آمستردام", "Amsterdam", "هلند", "Netherlands", 52.3676, 4.9041),
         "DXB" to ColoLocation("دبی", "Dubai", "امارات", "UAE", 25.2048, 55.2708),
-        "AUH" to ColoLocation("ابوظبی", "Abu Dhabi", "امارات", "UAE", 24.4539, 54.3773),
         "IST" to ColoLocation("استانبول", "Istanbul", "ترکیه", "Turkey", 41.0082, 28.9784),
-        "ADB" to ColoLocation("ازمیر", "Izmir", "ترکیه", "Turkey", 38.4237, 27.1428),
         "DOH" to ColoLocation("دوحه", "Doha", "قطر", "Qatar", 25.2854, 51.5310),
-        "MCT" to ColoLocation("مسقط", "Muscat", "عمان", "Oman", 23.5880, 58.3829),
-        "BAH" to ColoLocation("منامه", "Manama", "بحرین", "Bahrain", 26.2285, 50.5860),
-        "KWI" to ColoLocation("کویت", "Kuwait City", "کویت", "Kuwait", 29.3759, 47.9774),
-        "RUH" to ColoLocation("ریاض", "Riyadh", "عربستان", "Saudi Arabia", 24.7136, 46.6753),
-        "JED" to ColoLocation("جده", "Jeddah", "عربستان", "Saudi Arabia", 21.4858, 39.1925),
-        "DMM" to ColoLocation("دمام", "Dammam", "عربستان", "Saudi Arabia", 26.4207, 50.0888),
-        "BGW" to ColoLocation("بغداد", "Baghdad", "عراق", "Iraq", 33.3152, 44.3661),
-        "EBL" to ColoLocation("اربیل", "Erbil", "عراق", "Iraq", 36.1911, 44.0092),
-        "TBS" to ColoLocation("تفلیس", "Tbilisi", "گرجستان", "Georgia", 41.7151, 44.8271),
-        "EVN" to ColoLocation("ایروان", "Yerevan", "ارمنستان", "Armenia", 40.1872, 44.5152),
-        "GYD" to ColoLocation("باکو", "Baku", "آذربایجان", "Azerbaijan", 40.4093, 49.8671),
-        "ALA" to ColoLocation("آلماتی", "Almaty", "قزاقستان", "Kazakhstan", 43.2220, 76.8512),
         "LHR" to ColoLocation("لندن", "London", "انگلستان", "United Kingdom", 51.5074, -0.1278),
-        "MAN" to ColoLocation("منچستر", "Manchester", "انگلستان", "United Kingdom", 53.4808, -2.2426),
         "CDG" to ColoLocation("پاریس", "Paris", "فرانسه", "France", 48.8566, 2.3522),
-        "MRS" to ColoLocation("مارسی", "Marseille", "فرانسه", "France", 43.2965, 5.3698),
         "VIE" to ColoLocation("وین", "Vienna", "اتریش", "Austria", 48.2082, 16.3738),
         "ZRH" to ColoLocation("زوریخ", "Zurich", "سوئیس", "Switzerland", 47.3769, 8.5417),
-        "MXP" to ColoLocation("میلان", "Milan", "ایتالیا", "Italy", 45.4642, 9.1900),
-        "FCO" to ColoLocation("رم", "Rome", "ایتالیا", "Italy", 41.9028, 12.4964),
-        "SOF" to ColoLocation("صوفیه", "Sofia", "بلغارستان", "Bulgaria", 42.6977, 23.3219),
-        "OTP" to ColoLocation("بخارست", "Bucharest", "رومانی", "Romania", 44.4268, 26.1025),
-        "BUD" to ColoLocation("بوداپست", "Budapest", "مجارستان", "Hungary", 47.4979, 19.0402),
-        "PRG" to ColoLocation("پراگ", "Prague", "چک", "Czechia", 50.0755, 14.4378),
-        "WAW" to ColoLocation("ورشو", "Warsaw", "لهستان", "Poland", 52.2297, 21.0122),
-        "ATH" to ColoLocation("آتن", "Athens", "یونان", "Greece", 37.9838, 23.7275),
         "HEL" to ColoLocation("هلسینکی", "Helsinki", "فنلاند", "Finland", 60.1699, 24.9384),
-        "ARN" to ColoLocation("استکهلم", "Stockholm", "سوئد", "Sweden", 59.3293, 18.0686),
-        "CPH" to ColoLocation("کپنهاگ", "Copenhagen", "دانمارک", "Denmark", 55.6761, 12.5683),
-        "OSL" to ColoLocation("اسلو", "Oslo", "نروژ", "Norway", 59.9139, 10.7522),
-        "MAD" to ColoLocation("مادرید", "Madrid", "اسپانیا", "Spain", 40.4168, -3.7038),
-        "BRU" to ColoLocation("بروکسل", "Brussels", "بلژیک", "Belgium", 50.8503, 4.3517),
         "SIN" to ColoLocation("سنگاپور", "Singapore", "سنگاپور", "Singapore", 1.3521, 103.8198),
-        "BOM" to ColoLocation("بمبئی", "Mumbai", "هند", "India", 19.0760, 72.8777),
-        "DEL" to ColoLocation("دهلی نو", "New Delhi", "هند", "India", 28.6139, 77.2090),
-        "KHI" to ColoLocation("کراچی", "Karachi", "پاکستان", "Pakistan", 24.8607, 67.0011),
-        "IAD" to ColoLocation("اشبرن", "Ashburn", "آمریکا", "United States", 39.0438, -77.4874),
-        "EWR" to ColoLocation("نیویورک", "Newark", "آمریکا", "United States", 40.7357, -74.1724),
-        "LAX" to ColoLocation("لس‌آنجلس", "Los Angeles", "آمریکا", "United States", 34.0522, -118.2437),
-        "ORD" to ColoLocation("شیکاگو", "Chicago", "آمریکا", "United States", 41.8781, -87.6298),
-        "NRT" to ColoLocation("توکیو", "Tokyo", "ژاپن", "Japan", 35.6762, 139.6503)
+        "IAD" to ColoLocation("اشبرن", "Ashburn", "آمریکا", "United States", 39.0438, -77.4874)
     )
 
     private val faCountryNames: Map<String, String> = mapOf(
@@ -328,14 +290,7 @@ class SpeedTestEngine {
         "AT" to "اتریش", "IT" to "ایتالیا", "ES" to "اسپانیا", "PL" to "لهستان",
         "SG" to "سنگاپور", "JP" to "ژاپن", "RU" to "روسیه", "AM" to "ارمنستان",
         "GE" to "گرجستان", "AZ" to "آذربایجان", "QA" to "قطر", "OM" to "عمان",
-        "KW" to "کویت", "BH" to "بحرین", "SA" to "عربستان", "IQ" to "عراق",
-        "IN" to "هند", "PK" to "پاکستان", "AU" to "استرالیا", "NO" to "نروژ",
-        "DK" to "دانمارک", "BE" to "بلژیک", "CZ" to "چک", "HU" to "مجارستان",
-        "RO" to "رومانی", "BG" to "بلغارستان", "GR" to "یونان", "HK" to "هنگ‌کنگ",
-        "KR" to "کره جنوبی", "UA" to "اوکراین", "IE" to "ایرلند", "PT" to "پرتغال",
-        "BR" to "برزیل", "KZ" to "قزاقستان", "CN" to "چین", "MY" to "مالزی",
-        "LU" to "لوکزامبورگ", "LV" to "لتونی", "LT" to "لیتوانی", "EE" to "استونی",
-        "MD" to "مولداوی", "RS" to "صربستان", "SK" to "اسلواکی", "CY" to "قبرس"
+        "IN" to "هند", "PK" to "پاکستان", "AU" to "استرالیا", "CN" to "چین"
     )
 
     fun cancel() {
@@ -526,9 +481,7 @@ class SpeedTestEngine {
 
             val distanceKm = if (clientGeo?.lat != null && clientGeo.lon != null) {
                 haversineKm(clientGeo.lat, clientGeo.lon, srvLat, srvLon)
-            } else {
-                null
-            }
+            } else null
 
             currentState = currentState.copy(
                 activePhase = SpeedTestPhase.PING,
@@ -572,25 +525,20 @@ class SpeedTestEngine {
             )
             onUpdate(currentState)
 
-            for (sec in 3 downTo 1) {
+            for (sec in 2 downTo 1) {
                 if (cancelled.get()) {
                     onUpdate(currentState.copy(isRunning = false, activePhase = SpeedTestPhase.IDLE, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
                     return@withContext
                 }
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.PING,
-                    stageLabel = if (isFa) {
-                        "پینگ ثبت شد • شروع تست سرعت تا $sec ثانیه دیگر..."
-                    } else {
-                        "Ping ready • Starting speed test in ${sec}s..."
-                    }
+                    stageLabel = if (isFa) "پینگ ثبت شد • شروع تست سرعت تا $sec ثانیه دیگر..." else "Ping ready • Starting speed test in ${sec}s..."
                 )
                 onUpdate(currentState)
                 delay(1000L)
             }
 
             val totalBytesTarget = config.sizeMb.coerceIn(10, 200).toLong() * 1024L * 1024L
-            // پشتیبانی واقعی و هم‌زمان از ۱ تا ۳۲ کانکشن موازی
             val connCount = config.connections.coerceIn(1, 32)
 
             if (config.mode == SpeedTestMode.DOWNLOAD || config.mode == SpeedTestMode.BOTH) {
@@ -726,58 +674,26 @@ class SpeedTestEngine {
         isVpnActive: Boolean
     ): TestServer = coroutineScope {
         if (candidates.isEmpty()) return@coroutineScope servers.first()
-
-        fun resolvedCoords(srv: TestServer): Pair<Double, Double> {
-            if (srv.id == "cf_global") {
-                val colo = clientGeo?.cfColo?.uppercase()
-                val mapped = if (colo != null) cfColoMap[colo] else null
-                if (mapped != null) return Pair(mapped.lat, mapped.lon)
-            }
-            return Pair(srv.lat, srv.lon)
-        }
-
-        val ordered = if (clientGeo?.lat != null && clientGeo.lon != null) {
-            candidates.sortedBy { srv ->
-                val (lat, lon) = resolvedCoords(srv)
-                haversineKm(clientGeo.lat, clientGeo.lon, lat, lon)
-            }
-        } else {
-            candidates
-        }
-
-        val shortlist = if (ordered.size > 4 && !ordered.first().isIran) {
-            ordered.take(4)
-        } else {
-            ordered
-        }
-
+        val shortlist = candidates.take(4)
         val scored = mutableListOf<Pair<TestServer, Double>>()
         for (batch in shortlist.chunked(2)) {
             if (cancelled.get()) break
             val batchResults = batch.map { srv ->
                 async(Dispatchers.IO) {
                     val rtt = quickAccurateMedianRttMs(srv.pingHost, isVpnActive)
-                    if (rtt != null && rtt > 0.0) {
-                        val distKm = if (clientGeo?.lat != null && clientGeo.lon != null) {
-                            val (lat, lon) = resolvedCoords(srv)
-                            haversineKm(clientGeo.lat, clientGeo.lon, lat, lon)
-                        } else 0
-                        val score = rtt + (distKm * 0.012)
-                        Pair(srv, score)
-                    } else null
+                    if (rtt != null && rtt > 0.0) Pair(srv, rtt) else null
                 }
             }.awaitAll().filterNotNull()
             scored.addAll(batchResults)
         }
-
         scored.minByOrNull { it.second }?.first ?: shortlist.first()
     }
 
     private fun quickAccurateMedianRttMs(host: String, isVpnActive: Boolean): Double? {
-        val tlsSamples = probeTlsWarmKeepAlive(host, timedProbes = 3, timeoutMs = 2200)
+        val tlsSamples = probeTlsWarmKeepAlive(host, timedProbes = 2, timeoutMs = 2000)
         if (tlsSamples.isNotEmpty()) return medianOf(tlsSamples)
 
-        val httpSamples = probePlainWarmKeepAlive(host, timedProbes = 3, timeoutMs = 2000)
+        val httpSamples = probePlainWarmKeepAlive(host, timedProbes = 2, timeoutMs = 2000)
         if (httpSamples.isNotEmpty()) return medianOf(httpSamples)
 
         if (!isVpnActive) {
@@ -828,30 +744,8 @@ class SpeedTestEngine {
             }
         }
 
-        if (ip.isBlank() || cfColo == null || countryCode.isBlank()) {
-            runCatching {
-                val trace = httpsGetText("https://speed.cloudflare.com/cdn-cgi/trace", 2400) ?: return@runCatching
-                for (line in trace.lineSequence()) {
-                    when {
-                        line.startsWith("ip=") && ip.isBlank() -> ip = line.substringAfter("ip=").trim()
-                        line.startsWith("loc=") && countryCode.isBlank() -> countryCode = line.substringAfter("loc=").trim().uppercase(Locale.US)
-                        line.startsWith("colo=") && cfColo == null -> cfColo = line.substringAfter("colo=").trim().ifBlank { null }
-                    }
-                }
-            }
-        }
-
         if (ip.isBlank() && countryCode.isBlank() && isp.isBlank()) return null
-        return ClientGeoInfo(
-            ip = ip,
-            isp = isp,
-            city = city,
-            countryCode = countryCode,
-            countryNameEn = countryNameEn,
-            lat = lat,
-            lon = lon,
-            cfColo = cfColo
-        )
+        return ClientGeoInfo(ip, isp, city, countryCode, countryNameEn, lat, lon, cfColo)
     }
 
     private fun httpsGetText(urlStr: String, timeoutMs: Int): String? {
@@ -862,7 +756,7 @@ class SpeedTestEngine {
                 readTimeout = timeoutMs
                 instanceFollowRedirects = true
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BitRadar/2.6")
+                setRequestProperty("User-Agent", BROWSER_UA)
             }
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -905,7 +799,7 @@ class SpeedTestEngine {
         val samples = mutableListOf<Double>()
         var failures = 0
 
-        var sslSocket = openAndWarmTlsSocket(host, 443, 2500)
+        var sslSocket = openAndWarmTlsSocket(host, 443, 2200)
         if (sslSocket != null) {
             try {
                 for (i in 1..probes) {
@@ -913,44 +807,25 @@ class SpeedTestEngine {
                     var res = sendHeadOnConnectedSocket(sslSocket!!, host)
                     if (res == null) {
                         runCatching { sslSocket?.close() }
-                        sslSocket = openWarmTlsSocket(host, 443, 2500)
-                        if (sslSocket != null) {
-                            res = sendHeadOnConnectedSocket(sslSocket!!, host)
-                        }
+                        sslSocket = openWarmTlsSocket(host, 443, 2200)
+                        if (sslSocket != null) res = sendHeadOnConnectedSocket(sslSocket!!, host)
                     }
                     if (res != null) {
                         samples.add(res.rttMs)
                         if (res.serverClosed) {
                             runCatching { sslSocket?.close() }
-                            sslSocket = openWarmTlsSocket(host, 443, 2500)
+                            sslSocket = openWarmTlsSocket(host, 443, 2200)
                         }
-                    } else {
-                        failures++
-                    }
+                    } else failures++
                     onStep(i, buildPingStats(samples, failures, i))
-                    delay(130L)
+                    delay(120L)
                 }
             } finally {
                 runCatching { sslSocket?.close() }
             }
-            if (samples.isNotEmpty()) {
-                return buildPingStats(samples, failures, samples.size + failures)
-            }
+            if (samples.isNotEmpty()) return buildPingStats(samples, failures, samples.size + failures)
             samples.clear()
             failures = 0
-        }
-
-        val warmDns = probeDnsTcpOrUdp(host, 2200)
-        if (warmDns != null) {
-            for (i in 1..probes) {
-                if (cancelled.get()) break
-                delay(130L)
-                val r = probeDnsTcpOrUdp(host, 2200)
-                if (r != null) samples.add(r) else failures++
-                onStep(i, buildPingStats(samples, failures, i))
-            }
-            if (samples.isEmpty()) samples.add(warmDns)
-            return buildPingStats(samples, failures, samples.size + failures)
         }
 
         var plainSocket = openAndWarmPlainSocket(host, 80, 2200)
@@ -962,9 +837,7 @@ class SpeedTestEngine {
                     if (res == null) {
                         runCatching { plainSocket?.close() }
                         plainSocket = openPlainSocket(host, 80, 2200)
-                        if (plainSocket != null) {
-                            res = sendHeadOnConnectedSocket(plainSocket!!, host)
-                        }
+                        if (plainSocket != null) res = sendHeadOnConnectedSocket(plainSocket!!, host)
                     }
                     if (res != null) {
                         samples.add(res.rttMs)
@@ -972,20 +845,29 @@ class SpeedTestEngine {
                             runCatching { plainSocket?.close() }
                             plainSocket = openPlainSocket(host, 80, 2200)
                         }
-                    } else {
-                        failures++
-                    }
+                    } else failures++
                     onStep(i, buildPingStats(samples, failures, i))
-                    delay(130L)
+                    delay(120L)
                 }
             } finally {
                 runCatching { plainSocket?.close() }
             }
-            if (samples.isNotEmpty()) {
-                return buildPingStats(samples, failures, samples.size + failures)
-            }
+            if (samples.isNotEmpty()) return buildPingStats(samples, failures, samples.size + failures)
             samples.clear()
             failures = 0
+        }
+
+        val warmDns = probeDnsTcpOrUdp(host, 2000)
+        if (warmDns != null) {
+            for (i in 1..probes) {
+                if (cancelled.get()) break
+                delay(120L)
+                val r = probeDnsTcpOrUdp(host, 2000)
+                if (r != null) samples.add(r) else failures++
+                onStep(i, buildPingStats(samples, failures, i))
+            }
+            if (samples.isEmpty()) samples.add(warmDns)
+            return buildPingStats(samples, failures, samples.size + failures)
         }
 
         if (!isVpnActive) {
@@ -994,7 +876,7 @@ class SpeedTestEngine {
                 val r = tcpConnectMs(host, 443, 1800) ?: tcpConnectMs(host, 80, 1800)
                 if (r != null) samples.add(r) else failures++
                 onStep(i, buildPingStats(samples, failures, i))
-                delay(130L)
+                delay(120L)
             }
         } else {
             failures = probes
@@ -1006,14 +888,8 @@ class SpeedTestEngine {
     private fun computeStandardJitterRfc3393(samples: List<Double>): Double {
         if (samples.size < 2) return 0.0
         val diffs = ArrayList<Double>(samples.size - 1)
-        for (i in 1 until samples.size) {
-            diffs.add(abs(samples[i] - samples[i - 1]))
-        }
-        return if (diffs.size >= 5) {
-            diffs.sorted().dropLast(1).average()
-        } else {
-            diffs.average()
-        }
+        for (i in 1 until samples.size) diffs.add(abs(samples[i] - samples[i - 1]))
+        return if (diffs.size >= 5) diffs.sorted().dropLast(1).average() else diffs.average()
     }
 
     private fun medianOf(values: List<Double>): Double {
@@ -1105,7 +981,7 @@ class SpeedTestEngine {
 
     private fun sendHeadOnConnectedSocket(socket: Socket, host: String): HeadProbeResult? {
         return runCatching {
-            val req = "HEAD / HTTP/1.1\r\nHost: $host\r\nUser-Agent: BitRadar\r\nConnection: keep-alive\r\n\r\n"
+            val req = "HEAD / HTTP/1.1\r\nHost: $host\r\nUser-Agent: $BROWSER_UA\r\nConnection: keep-alive\r\n\r\n"
                 .toByteArray(Charsets.US_ASCII)
             val out = socket.getOutputStream()
             val input = socket.getInputStream()
@@ -1138,8 +1014,7 @@ class SpeedTestEngine {
             }
             val headers = headerBuilder.toString().lowercase()
             val closed = headers.contains("connection: close")
-            val rtt = (endNs - startNs) / 1_000_000.0
-            HeadProbeResult(rttMs = rtt, serverClosed = closed)
+            HeadProbeResult(rttMs = (endNs - startNs) / 1_000_000.0, serverClosed = closed)
         }.getOrNull()
     }
 
@@ -1158,8 +1033,7 @@ class SpeedTestEngine {
                 dos.flush()
                 val respLen = dis.readUnsignedShort()
                 if (respLen <= 0) return@use null
-                val endNs = System.nanoTime()
-                (endNs - startNs) / 1_000_000.0
+                (System.nanoTime() - startNs) / 1_000_000.0
             }
         }.getOrNull()
         if (tcpResult != null) return tcpResult
@@ -1174,8 +1048,7 @@ class SpeedTestEngine {
                 val startNs = System.nanoTime()
                 ds.send(outPacket)
                 ds.receive(inPacket)
-                val endNs = System.nanoTime()
-                if (inPacket.length >= 12) (endNs - startNs) / 1_000_000.0 else null
+                if (inPacket.length >= 12) (System.nanoTime() - startNs) / 1_000_000.0 else null
             }
         }.getOrNull()
     }
@@ -1185,22 +1058,18 @@ class SpeedTestEngine {
         val txId = Random.nextInt(1, 65535)
         baos.write((txId shr 8) and 0xFF)
         baos.write(txId and 0xFF)
-        baos.write(0x01)
-        baos.write(0x00)
+        baos.write(0x01); baos.write(0x00)
         baos.write(0x00); baos.write(0x01)
         baos.write(0x00); baos.write(0x00)
         baos.write(0x00); baos.write(0x00)
         baos.write(0x00); baos.write(0x00)
-
         val randLabel = "p${Random.nextInt(10000, 99999)}"
         for (label in listOf(randLabel, "dns", "google")) {
             val bytes = label.toByteArray(Charsets.US_ASCII)
             baos.write(bytes.size)
             baos.write(bytes)
         }
-        baos.write(0x00)
-        baos.write(0x00); baos.write(0x01)
-        baos.write(0x00); baos.write(0x01)
+        baos.write(0x00); baos.write(0x00); baos.write(0x01); baos.write(0x00); baos.write(0x01)
         return baos.toByteArray()
     }
 
@@ -1209,10 +1078,40 @@ class SpeedTestEngine {
             Socket().use { socket ->
                 val startNs = System.nanoTime()
                 socket.connect(InetSocketAddress(host, port), timeoutMs)
-                val endNs = System.nanoTime()
-                (endNs - startNs) / 1_000_000.0
+                (System.nanoTime() - startNs) / 1_000_000.0
             }
         }.getOrNull()
+    }
+
+    private fun candidateDownloadUrlsFor(server: TestServer, perConnTarget: Long): List<String> {
+        return when (server.id) {
+            "ir_shatel" -> listOf(
+                "https://mirror.shatel.ir/ubuntu/ls-lR.gz",
+                "http://mirror.shatel.ir/ubuntu/ls-lR.gz",
+                "https://mirror.shatel.ir/debian/ls-lR.gz",
+                "http://mirror.shatel.ir/debian/ls-lR.gz",
+                "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz"
+            )
+            "ir_hostiran" -> listOf(
+                "https://mirror.hostiran.ir/ubuntu/ls-lR.gz",
+                "http://mirror.hostiran.ir/ubuntu/ls-lR.gz",
+                "https://mirror.hostiran.ir/debian/ls-lR.gz",
+                "http://mirror.hostiran.ir/debian/ls-lR.gz",
+                "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz"
+            )
+            "ir_arvan" -> listOf(
+                "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz",
+                "https://mirror.arvancloud.ir/debian/ls-lR.gz",
+                "http://ir.archive.ubuntu.com/ubuntu/ls-lR.gz"
+            )
+            "ir_ubuntu" -> listOf(
+                "http://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
+                "https://ir.archive.ubuntu.com/ubuntu/ls-lR.gz",
+                "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz"
+            )
+            "cf_global" -> listOf("https://speed.cloudflare.com/__down?bytes=$perConnTarget")
+            else -> listOf(server.downloadUrl, "https://speed.cloudflare.com/__down?bytes=$perConnTarget")
+        }
     }
 
     private suspend fun runDownloadPhase(
@@ -1228,18 +1127,8 @@ class SpeedTestEngine {
         val minLiveBps = AtomicLong(Long.MAX_VALUE)
         val maxLiveBps = AtomicLong(0L)
 
-        // تقسیم دقیق حجم میان ۱ تا ۳۲ کانکشن واقعی هم‌زمان
         val perConnTarget = (targetBytes / connections).coerceAtLeast(256L * 1024L)
-        val primaryUrl = if (server.id == "cf_global") {
-            "https://speed.cloudflare.com/__down?bytes=$perConnTarget"
-        } else {
-            server.downloadUrl
-        }
-        val fallbackUrl = if (server.isIran) {
-            "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz"
-        } else {
-            "https://speed.cloudflare.com/__down?bytes=$perConnTarget"
-        }
+        val urlCandidates = candidateDownloadUrlsFor(server, perConnTarget)
 
         val monitor = async(Dispatchers.IO) {
             val window = ArrayDeque<Pair<Long, Long>>()
@@ -1261,16 +1150,11 @@ class SpeedTestEngine {
                 val dtSec = ((nowNs - oldest.first) / 1_000_000_000.0).coerceAtLeast(0.15)
                 val liveBps = ((read - oldest.second).coerceAtLeast(0L) / dtSec).toLong()
 
-                // ثبت کمترین و بیشترین سرعت پایدار پس از عبور از ۰.۴ ثانیه گرم‌شدن اولیه
                 if (elapsedTotalNs >= 400_000_000L && liveBps > 0L) {
                     var curMin = minLiveBps.get()
-                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) {
-                        curMin = minLiveBps.get()
-                    }
+                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) curMin = minLiveBps.get()
                     var curMax = maxLiveBps.get()
-                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) {
-                        curMax = maxLiveBps.get()
-                    }
+                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) curMax = maxLiveBps.get()
                 }
 
                 val reportedMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) liveBps else it }
@@ -1281,10 +1165,9 @@ class SpeedTestEngine {
             }
         }
 
-        // اجرای واقعی و هم‌زمان تمام کانکشن‌ها (۱، ۴، ۸، ۱۶ یا ۳۲ سوکت موازی)
         val workers = (0 until connections).map {
             async(Dispatchers.IO) {
-                downloadWorker(primaryUrl, fallbackUrl, perConnTarget, totalRead)
+                downloadWorker(urlCandidates, perConnTarget, totalRead)
             }
         }
         workers.awaitAll()
@@ -1313,36 +1196,32 @@ class SpeedTestEngine {
     }
 
     private fun downloadWorker(
-        primaryUrl: String,
-        fallbackUrl: String,
+        urls: List<String>,
         limitBytes: Long,
         counter: AtomicLong
     ) {
         var remaining = limitBytes
-        var activeUrl = primaryUrl
+        var urlIdx = 0
         val buffer = ByteArray(32 * 1024)
         var attempts = 0
 
-        while (remaining > 0L && !cancelled.get() && attempts < 6) {
+        while (remaining > 0L && !cancelled.get() && attempts < 8 && urlIdx < urls.size) {
             attempts++
-            var conn: HttpsURLConnection? = null
+            val activeUrl = urls[urlIdx]
+            var conn: HttpURLConnection? = null
             try {
-                conn = (URL(activeUrl).openConnection() as HttpsURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 12000
+                conn = (URL(activeUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7000
+                    readTimeout = 10000
                     instanceFollowRedirects = true
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/2.6")
+                    setRequestProperty("User-Agent", BROWSER_UA)
                 }
                 if (conn.responseCode !in 200..299) {
-                    if (activeUrl != fallbackUrl) {
-                        activeUrl = fallbackUrl
-                        continue
-                    } else {
-                        break
-                    }
+                    urlIdx++
+                    continue
                 }
                 val stream: InputStream = conn.inputStream
                 while (remaining > 0L && !cancelled.get()) {
@@ -1354,11 +1233,7 @@ class SpeedTestEngine {
                 }
                 stream.close()
             } catch (_: Exception) {
-                if (activeUrl != fallbackUrl) {
-                    activeUrl = fallbackUrl
-                } else {
-                    break
-                }
+                urlIdx++
             } finally {
                 conn?.disconnect()
             }
@@ -1401,13 +1276,9 @@ class SpeedTestEngine {
 
                 if (elapsedTotalNs >= 400_000_000L && liveBps > 0L) {
                     var curMin = minLiveBps.get()
-                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) {
-                        curMin = minLiveBps.get()
-                    }
+                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) curMin = minLiveBps.get()
                     var curMax = maxLiveBps.get()
-                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) {
-                        curMax = maxLiveBps.get()
-                    }
+                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) curMax = maxLiveBps.get()
                 }
 
                 val reportedMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) liveBps else it }
@@ -1461,9 +1332,9 @@ class SpeedTestEngine {
         while (remaining > 0L && !cancelled.get() && consecutiveErrors < 3) {
             val partBytes = minOf(remaining, chunkSize)
             val chunkStartNs = System.nanoTime()
-            var conn: HttpsURLConnection? = null
+            var conn: HttpURLConnection? = null
             try {
-                conn = (URL(uploadUrl).openConnection() as HttpsURLConnection).apply {
+                conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8000
                     readTimeout = 15000
                     doOutput = true
@@ -1471,7 +1342,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/2.6")
+                    setRequestProperty("User-Agent", BROWSER_UA)
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
@@ -1507,5 +1378,6 @@ class SpeedTestEngine {
     companion object {
         const val AUTO_IRAN_ID = "auto_iran"
         const val AUTO_GLOBAL_ID = "auto_global"
+        private const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     }
 }
