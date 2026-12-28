@@ -1,4 +1,4 @@
-// BitRadar v2.5
+// BitRadar v2.6
 package com.bitradar.app.ui.screens
 
 import android.graphics.Paint as AndroidPaint
@@ -349,6 +349,10 @@ fun SpeedTestScreen(
     val shownCity = state.userCity.ifBlank { userIpInfo.city }
     val hasIpResult = shownIp.isNotBlank()
 
+    val minLbl = if (isFa) "حداقل" else "Min"
+    val avgLbl = if (isFa) "میانگین" else "Avg"
+    val maxLbl = if (isFa) "حداکثر" else "Max"
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -366,6 +370,7 @@ fun SpeedTestScreen(
             }
         )
 
+        // کارت ۱: تست سرعت اصلی با نمایش دقیق حداقل/میانگین/حداکثر برای پینگ، دانلود و آپلود
         GlassCard(accentColor = p.primary) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -477,43 +482,48 @@ fun SpeedTestScreen(
                     }
                 }
 
+                // ردیف پینگ با تفکیک دقیق حداقل / میانگین / حداکثر + جیتر و پکت لاست
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ResultPill(
-                        label = strings.ping,
+                        label = "${strings.ping} ($avgLbl)",
                         value = "\u200E${UnitFormatter.formatNumber(state.pingMs, isFa)} ms",
+                        subLine = "$minLbl: \u200E${UnitFormatter.formatNumber(state.pingMinMs, isFa)}  •  $maxLbl: \u200E${UnitFormatter.formatNumber(state.pingMaxMs, isFa)}",
                         color = p.success,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1.45f)
                     )
                     ResultPill(
                         label = strings.jitter,
                         value = "\u200E${UnitFormatter.formatNumber(state.jitterMs, isFa)} ms",
                         color = p.warning,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.85f)
                     )
                     ResultPill(
                         label = strings.packetLoss,
                         value = "\u200E${UnitFormatter.formatNumber(state.packetLossPercent, isFa)}%",
                         color = p.danger,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.75f)
                     )
                 }
 
+                // ردیف دانلود و آپلود با تفکیک دقیق میانگین + حداقل و حداکثر
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ResultPill(
-                        label = "↓ ${strings.download}",
+                        label = "↓ ${strings.download} ($avgLbl)",
                         value = UnitFormatter.formatBytes(state.downloadBytesPerSec, activeUnit, lang, isSpeed = true),
+                        subLine = "$minLbl: ${UnitFormatter.formatBytes(state.downloadMinBps, activeUnit, lang, isSpeed = true)}\n$maxLbl: ${UnitFormatter.formatBytes(state.downloadMaxBps, activeUnit, lang, isSpeed = true)}",
                         color = Color(0xFF22C55E),
                         modifier = Modifier.weight(1f)
                     )
                     ResultPill(
-                        label = "↑ ${strings.upload}",
+                        label = "↑ ${strings.upload} ($avgLbl)",
                         value = UnitFormatter.formatBytes(state.uploadBytesPerSec, activeUnit, lang, isSpeed = true),
+                        subLine = "$minLbl: ${UnitFormatter.formatBytes(state.uploadMinBps, activeUnit, lang, isSpeed = true)}\n$maxLbl: ${UnitFormatter.formatBytes(state.uploadMaxBps, activeUnit, lang, isSpeed = true)}",
                         color = Color(0xFFF97316),
                         modifier = Modifier.weight(1f)
                     )
@@ -538,6 +548,51 @@ fun SpeedTestScreen(
             }
         }
 
+        // کارت ۲: تست پینگ دلخواه (منتقل شده به بلافاصله زیر تست سرعت طبق درخواست)
+        GlassCard(accentColor = p.secondary) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(strings.customPingTitle, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = config.customHost,
+                    onValueChange = { onConfigChange(config.copy(customHost = it)) },
+                    placeholder = { Text(strings.customPingHint, color = p.textSecondary, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = p.textPrimary,
+                        unfocusedTextColor = p.textPrimary,
+                        focusedBorderColor = p.secondary,
+                        unfocusedBorderColor = p.glassBorder,
+                        focusedContainerColor = p.glassSurface,
+                        unfocusedContainerColor = p.glassSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("8.8.8.8", "1.1.1.1", "4.2.2.4", "178.22.122.100", "9.9.9.9").forEach { dns ->
+                        GlassChip(
+                            text = dns,
+                            selected = config.customHost.trim() == dns,
+                            onClick = { onConfigChange(config.copy(customHost = dns)) }
+                        )
+                    }
+                }
+                GlassButton(
+                    text = strings.runCustomPing,
+                    onClick = { onRunCustomPing(config.customHost) },
+                    isPrimary = true,
+                    enabled = !state.isRunning,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // کارت ۳: انتخاب سرور تست
         GlassCard(accentColor = p.success) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.selectServer, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -594,6 +649,7 @@ fun SpeedTestScreen(
             }
         }
 
+        // کارت ۴: تنظیمات واحد، حالت، حجم (شامل ۲۰ مگ) و تعداد کانکشن واقعی (۱، ۴، ۸، ۱۶، ۳۲)
         GlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
@@ -661,16 +717,17 @@ fun SpeedTestScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(10, 50, 100, 200).forEach { mb ->
+                    listOf(10, 20, 50, 100, 200).forEach { mb ->
                         val label = if (isFa) "\u200E$mb مگ" else "$mb MB"
                         GlassChip(
                             text = label,
                             selected = config.sizeMb == mb,
-                            onClick = { onConfigChange(config.copy(sizeMb = mb)) },
-                            modifier = Modifier.weight(1f)
+                            onClick = { onConfigChange(config.copy(sizeMb = mb)) }
                         )
                     }
                 }
@@ -682,71 +739,24 @@ fun SpeedTestScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GlassChip(
-                        strings.singleConn,
-                        config.connections == 1,
-                        { onConfigChange(config.copy(connections = 1)) },
-                        Modifier.weight(1f)
-                    )
-                    GlassChip(
-                        strings.multiConn4,
-                        config.connections == 4,
-                        { onConfigChange(config.copy(connections = 4)) },
-                        Modifier.weight(1f)
-                    )
-                    GlassChip(
-                        strings.multiConn8,
-                        config.connections == 8,
-                        { onConfigChange(config.copy(connections = 8)) },
-                        Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        GlassCard(accentColor = p.secondary) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(strings.customPingTitle, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = config.customHost,
-                    onValueChange = { onConfigChange(config.copy(customHost = it)) },
-                    placeholder = { Text(strings.customPingHint, color = p.textSecondary, fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = p.textPrimary,
-                        unfocusedTextColor = p.textPrimary,
-                        focusedBorderColor = p.secondary,
-                        unfocusedBorderColor = p.glassBorder,
-                        focusedContainerColor = p.glassSurface,
-                        unfocusedContainerColor = p.glassSurface
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("8.8.8.8", "1.1.1.1", "4.2.2.4", "178.22.122.100", "9.9.9.9").forEach { dns ->
+                    listOf(1, 4, 8, 16, 32).forEach { conn ->
+                        val label = when {
+                            conn == 1 -> strings.singleConn
+                            isFa -> "\u200E$conn کانکشن"
+                            else -> "$conn Conns"
+                        }
                         GlassChip(
-                            text = dns,
-                            selected = config.customHost.trim() == dns,
-                            onClick = { onConfigChange(config.copy(customHost = dns)) }
+                            text = label,
+                            selected = config.connections == conn,
+                            onClick = { onConfigChange(config.copy(connections = conn)) }
                         )
                     }
                 }
-                GlassButton(
-                    text = strings.runCustomPing,
-                    onClick = { onRunCustomPing(config.customHost) },
-                    isPrimary = true,
-                    enabled = !state.isRunning,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
@@ -845,7 +855,6 @@ private fun IpLocationTopBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // روی اندروید ۵ (API < 23) ایموجی پرچم پشتیبانی نمی‌شود؛ کد کشور با نشان شیشه‌ای خوانا نمایش داده می‌شود
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && flagEmoji.isNotBlank()) {
                         Text(
                             text = flagEmoji,
@@ -1192,7 +1201,8 @@ private fun ResultPill(
     label: String,
     value: String,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subLine: String? = null
 ) {
     val p = LocalGlassPalette.current
     Column(
@@ -1203,7 +1213,14 @@ private fun ResultPill(
             .padding(vertical = 7.dp, horizontal = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(text = label, color = color, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = label,
+            color = color,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
@@ -1213,5 +1230,16 @@ private fun ResultPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (!subLine.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subLine,
+                color = p.textSecondary,
+                fontSize = 9.sp,
+                lineHeight = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
