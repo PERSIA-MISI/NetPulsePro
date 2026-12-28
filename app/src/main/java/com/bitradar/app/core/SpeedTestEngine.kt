@@ -1,4 +1,4 @@
-// BitRadar v2.2
+// BitRadar v2.6
 package com.bitradar.app.core
 
 import android.os.Build
@@ -67,6 +67,20 @@ private data class ColoLocation(
 private data class HeadProbeResult(
     val rttMs: Double,
     val serverClosed: Boolean
+)
+
+data class PingStatsResult(
+    val avgMs: Double,
+    val minMs: Double,
+    val maxMs: Double,
+    val jitterMs: Double,
+    val lossPercent: Double
+)
+
+data class PhaseSpeedResult(
+    val avgBps: Long,
+    val minBps: Long,
+    val maxBps: Long
 )
 
 class SpeedTestEngine {
@@ -369,17 +383,17 @@ class SpeedTestEngine {
                 isRunning = true,
                 activePhase = SpeedTestPhase.PING,
                 activeServerName = cleanHost,
-                stageLabel = if (isFa) "در حال اندازه‌گیری پینگ و جیتر استاندارد ($cleanHost)..." else "Measuring RFC Ping & Jitter ($cleanHost)...",
+                stageLabel = if (isFa) "در حال اندازه‌گیری پینگ (کمترین، میانگین، بیشترین) برای $cleanHost..." else "Measuring Ping (Min/Avg/Max) for $cleanHost...",
                 progress = 0.08f,
                 isVpnActive = isVpnActive
             )
         )
 
-        val (avgPing, jitter, loss) = measureRealPingAndJitter(
+        val stats = measureRealPingAndJitter(
             host = cleanHost,
             probes = 10,
             isVpnActive = isVpnActive
-        ) { idx, p, j, l ->
+        ) { idx, cur ->
             onUpdate(
                 SpeedTestState(
                     isRunning = true,
@@ -387,9 +401,11 @@ class SpeedTestEngine {
                     activeServerName = cleanHost,
                     stageLabel = if (isFa) "پینگ واقعی $cleanHost ($idx/10)" else "Real ping $cleanHost ($idx/10)",
                     progress = idx / 10f,
-                    pingMs = p,
-                    jitterMs = j,
-                    packetLossPercent = l,
+                    pingMs = cur.avgMs,
+                    pingMinMs = cur.minMs,
+                    pingMaxMs = cur.maxMs,
+                    jitterMs = cur.jitterMs,
+                    packetLossPercent = cur.lossPercent,
                     isVpnActive = isVpnActive
                 )
             )
@@ -402,11 +418,13 @@ class SpeedTestEngine {
                 activeServerName = cleanHost,
                 stageLabel = if (isFa) "تست پینگ واقعی $cleanHost کامل شد" else "Real ping to $cleanHost completed",
                 progress = 1f,
-                pingMs = avgPing,
-                jitterMs = jitter,
-                packetLossPercent = loss,
+                pingMs = stats.avgMs,
+                pingMinMs = stats.minMs,
+                pingMaxMs = stats.maxMs,
+                jitterMs = stats.jitterMs,
+                packetLossPercent = stats.lossPercent,
                 isVpnActive = isVpnActive,
-                errorMessage = if (loss >= 100.0) {
+                errorMessage = if (stats.lossPercent >= 100.0) {
                     if (isFa) "پاسخی از $cleanHost دریافت نشد" else "No response from $cleanHost"
                 } else null
             )
@@ -523,15 +541,17 @@ class SpeedTestEngine {
             )
             onUpdate(currentState)
 
-            val (pingMs, jitterMs, lossPct) = measureRealPingAndJitter(
+            val pingStats = measureRealPingAndJitter(
                 host = server.pingHost,
                 probes = 8,
                 isVpnActive = isVpnActive
-            ) { idx, p, j, l ->
+            ) { idx, cur ->
                 currentState = currentState.copy(
-                    pingMs = p,
-                    jitterMs = j,
-                    packetLossPercent = l,
+                    pingMs = cur.avgMs,
+                    pingMinMs = cur.minMs,
+                    pingMaxMs = cur.maxMs,
+                    jitterMs = cur.jitterMs,
+                    packetLossPercent = cur.lossPercent,
                     progress = 0.12f + (idx / 8f) * 0.10f
                 )
                 onUpdate(currentState)
@@ -543,14 +563,15 @@ class SpeedTestEngine {
             }
 
             currentState = currentState.copy(
-                pingMs = pingMs,
-                jitterMs = jitterMs,
-                packetLossPercent = lossPct,
+                pingMs = pingStats.avgMs,
+                pingMinMs = pingStats.minMs,
+                pingMaxMs = pingStats.maxMs,
+                jitterMs = pingStats.jitterMs,
+                packetLossPercent = pingStats.lossPercent,
                 progress = 0.22f
             )
             onUpdate(currentState)
 
-            // مکث دقیق 3 ثانیه‌ای پس از ثبت پینگ و جیتر
             for (sec in 3 downTo 1) {
                 if (cancelled.get()) {
                     onUpdate(currentState.copy(isRunning = false, activePhase = SpeedTestPhase.IDLE, stageLabel = if (isFa) "تست متوقف شد" else "Stopped"))
@@ -559,9 +580,9 @@ class SpeedTestEngine {
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.PING,
                     stageLabel = if (isFa) {
-                        "پینگ و جیتر ثبت شد • شروع تست سرعت تا $sec ثانیه دیگر..."
+                        "پینگ ثبت شد • شروع تست سرعت تا $sec ثانیه دیگر..."
                     } else {
-                        "Ping & Jitter ready • Starting speed test in ${sec}s..."
+                        "Ping ready • Starting speed test in ${sec}s..."
                     }
                 )
                 onUpdate(currentState)
@@ -569,21 +590,21 @@ class SpeedTestEngine {
             }
 
             val totalBytesTarget = config.sizeMb.coerceIn(10, 200).toLong() * 1024L * 1024L
-            val connCount = config.connections.coerceIn(1, 8)
+            // پشتیبانی واقعی و هم‌زمان از ۱ تا ۳۲ کانکشن موازی
+            val connCount = config.connections.coerceIn(1, 32)
 
-            // تست دانلود (درجه آنالوگ سبز با عقربه مشکی)
             if (config.mode == SpeedTestMode.DOWNLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.DOWNLOAD,
-                    stageLabel = if (isFa) "تست دانلود از $srvName (${config.sizeMb} مگابایت)..." else "Downloading from $srvName (${config.sizeMb} MB)..."
+                    stageLabel = if (isFa) "تست دانلود ($connCount کانکشن • ${config.sizeMb} مگابایت)..." else "Downloading ($connCount conns • ${config.sizeMb} MB)..."
                 )
                 onUpdate(currentState)
 
-                val dlSpeed = runDownloadPhase(
+                val dlRes = runDownloadPhase(
                     server = server,
                     targetBytes = totalBytesTarget,
                     connections = connCount
-                ) { fraction, liveBps ->
+                ) { fraction, liveBps, curMin, curMax ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
                         0.24f + fraction * 0.38f
                     } else {
@@ -593,14 +614,18 @@ class SpeedTestEngine {
                         activePhase = SpeedTestPhase.DOWNLOAD,
                         progress = overall.coerceIn(0f, 1f),
                         currentBytesPerSec = liveBps,
-                        downloadBytesPerSec = liveBps
+                        downloadBytesPerSec = liveBps,
+                        downloadMinBps = curMin,
+                        downloadMaxBps = curMax
                     )
                     onUpdate(currentState)
                 }
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.DOWNLOAD,
-                    downloadBytesPerSec = dlSpeed,
-                    currentBytesPerSec = dlSpeed
+                    downloadBytesPerSec = dlRes.avgBps,
+                    downloadMinBps = dlRes.minBps,
+                    downloadMaxBps = dlRes.maxBps,
+                    currentBytesPerSec = dlRes.avgBps
                 )
                 onUpdate(currentState)
             }
@@ -610,20 +635,19 @@ class SpeedTestEngine {
                 return@withContext
             }
 
-            // تست آپلود (درجه آنالوگ نارنجی با عقربه مشکی)
             if (config.mode == SpeedTestMode.UPLOAD || config.mode == SpeedTestMode.BOTH) {
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.UPLOAD,
-                    stageLabel = if (isFa) "تست آپلود (${config.sizeMb} مگابایت)..." else "Testing Upload (${config.sizeMb} MB)...",
+                    stageLabel = if (isFa) "تست آپلود ($connCount کانکشن • ${config.sizeMb} مگابایت)..." else "Uploading ($connCount conns • ${config.sizeMb} MB)...",
                     currentBytesPerSec = 0L
                 )
                 onUpdate(currentState)
 
-                val ulSpeed = runUploadPhase(
+                val ulRes = runUploadPhase(
                     uploadUrl = server.uploadUrl,
                     targetBytes = totalBytesTarget,
                     connections = connCount
-                ) { fraction, liveBps ->
+                ) { fraction, liveBps, curMin, curMax ->
                     val overall = if (config.mode == SpeedTestMode.BOTH) {
                         0.62f + fraction * 0.38f
                     } else {
@@ -633,14 +657,18 @@ class SpeedTestEngine {
                         activePhase = SpeedTestPhase.UPLOAD,
                         progress = overall.coerceIn(0f, 1f),
                         currentBytesPerSec = liveBps,
-                        uploadBytesPerSec = liveBps
+                        uploadBytesPerSec = liveBps,
+                        uploadMinBps = curMin,
+                        uploadMaxBps = curMax
                     )
                     onUpdate(currentState)
                 }
                 currentState = currentState.copy(
                     activePhase = SpeedTestPhase.UPLOAD,
-                    uploadBytesPerSec = ulSpeed,
-                    currentBytesPerSec = ulSpeed
+                    uploadBytesPerSec = ulRes.avgBps,
+                    uploadMinBps = ulRes.minBps,
+                    uploadMaxBps = ulRes.maxBps,
+                    currentBytesPerSec = ulRes.avgBps
                 )
                 onUpdate(currentState)
             }
@@ -651,7 +679,7 @@ class SpeedTestEngine {
                     activePhase = SpeedTestPhase.DONE,
                     progress = 1f,
                     currentBytesPerSec = 0L,
-                    stageLabel = if (isFa) "تست روی $srvName کامل شد" else "Completed on $srvName"
+                    stageLabel = if (isFa) "تست روی $srvName کامل شد ($connCount کانکشن)" else "Completed on $srvName ($connCount conns)"
                 )
             )
         } catch (_: CancellationException) {
@@ -834,7 +862,7 @@ class SpeedTestEngine {
                 readTimeout = timeoutMs
                 instanceFollowRedirects = true
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "BitRadar/2.2")
+                setRequestProperty("User-Agent", "BitRadar/2.6")
             }
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -855,12 +883,25 @@ class SpeedTestEngine {
         return (earthRadiusKm * c).roundToInt().coerceAtLeast(1)
     }
 
+    private fun buildPingStats(samples: List<Double>, failures: Int, totalCount: Int): PingStatsResult {
+        if (samples.isEmpty()) {
+            val loss = (failures * 100.0) / totalCount.coerceAtLeast(1).toDouble()
+            return PingStatsResult(0.0, 0.0, 0.0, 0.0, loss)
+        }
+        val avg = samples.average()
+        val min = samples.minOrNull() ?: 0.0
+        val max = samples.maxOrNull() ?: 0.0
+        val jitter = computeStandardJitterRfc3393(samples)
+        val loss = (failures * 100.0) / totalCount.coerceAtLeast(1).toDouble()
+        return PingStatsResult(avg, min, max, jitter, loss)
+    }
+
     private suspend fun measureRealPingAndJitter(
         host: String,
         probes: Int,
         isVpnActive: Boolean,
-        onStep: (Int, Double, Double, Double) -> Unit
-    ): Triple<Double, Double, Double> {
+        onStep: (Int, PingStatsResult) -> Unit
+    ): PingStatsResult {
         val samples = mutableListOf<Double>()
         var failures = 0
 
@@ -886,22 +927,14 @@ class SpeedTestEngine {
                     } else {
                         failures++
                     }
-                    val pingVal = computeStandardPing(samples)
-                    val jitterVal = computeStandardJitterRfc3393(samples)
-                    val loss = (failures * 100.0) / i.toDouble()
-                    onStep(i, pingVal, jitterVal, loss)
+                    onStep(i, buildPingStats(samples, failures, i))
                     delay(130L)
                 }
             } finally {
                 runCatching { sslSocket?.close() }
             }
             if (samples.isNotEmpty()) {
-                val total = (samples.size + failures).coerceAtLeast(1)
-                return Triple(
-                    computeStandardPing(samples),
-                    computeStandardJitterRfc3393(samples),
-                    (failures * 100.0) / total.toDouble()
-                )
+                return buildPingStats(samples, failures, samples.size + failures)
             }
             samples.clear()
             failures = 0
@@ -914,18 +947,10 @@ class SpeedTestEngine {
                 delay(130L)
                 val r = probeDnsTcpOrUdp(host, 2200)
                 if (r != null) samples.add(r) else failures++
-                val pingVal = computeStandardPing(samples)
-                val jitterVal = computeStandardJitterRfc3393(samples)
-                val loss = (failures * 100.0) / i.toDouble()
-                onStep(i, pingVal, jitterVal, loss)
+                onStep(i, buildPingStats(samples, failures, i))
             }
             if (samples.isEmpty()) samples.add(warmDns)
-            val total = (samples.size + failures).coerceAtLeast(1)
-            return Triple(
-                computeStandardPing(samples),
-                computeStandardJitterRfc3393(samples),
-                (failures * 100.0) / total.toDouble()
-            )
+            return buildPingStats(samples, failures, samples.size + failures)
         }
 
         var plainSocket = openAndWarmPlainSocket(host, 80, 2200)
@@ -950,22 +975,14 @@ class SpeedTestEngine {
                     } else {
                         failures++
                     }
-                    val pingVal = computeStandardPing(samples)
-                    val jitterVal = computeStandardJitterRfc3393(samples)
-                    val loss = (failures * 100.0) / i.toDouble()
-                    onStep(i, pingVal, jitterVal, loss)
+                    onStep(i, buildPingStats(samples, failures, i))
                     delay(130L)
                 }
             } finally {
                 runCatching { plainSocket?.close() }
             }
             if (samples.isNotEmpty()) {
-                val total = (samples.size + failures).coerceAtLeast(1)
-                return Triple(
-                    computeStandardPing(samples),
-                    computeStandardJitterRfc3393(samples),
-                    (failures * 100.0) / total.toDouble()
-                )
+                return buildPingStats(samples, failures, samples.size + failures)
             }
             samples.clear()
             failures = 0
@@ -976,29 +993,14 @@ class SpeedTestEngine {
                 if (cancelled.get()) break
                 val r = tcpConnectMs(host, 443, 1800) ?: tcpConnectMs(host, 80, 1800)
                 if (r != null) samples.add(r) else failures++
-                val pingVal = computeStandardPing(samples)
-                val jitterVal = computeStandardJitterRfc3393(samples)
-                val loss = (failures * 100.0) / i.toDouble()
-                onStep(i, pingVal, jitterVal, loss)
+                onStep(i, buildPingStats(samples, failures, i))
                 delay(130L)
             }
         } else {
             failures = probes
         }
 
-        val total = (samples.size + failures).coerceAtLeast(1)
-        return Triple(
-            computeStandardPing(samples),
-            computeStandardJitterRfc3393(samples),
-            (failures * 100.0) / total.toDouble()
-        )
-    }
-
-    private fun computeStandardPing(samples: List<Double>): Double {
-        if (samples.isEmpty()) return 0.0
-        if (samples.size < 4) return medianOf(samples)
-        val sorted = samples.sorted()
-        return sorted.dropLast(1).average()
+        return buildPingStats(samples, failures, samples.size + failures)
     }
 
     private fun computeStandardJitterRfc3393(samples: List<Double>): Double {
@@ -1217,14 +1219,17 @@ class SpeedTestEngine {
         server: TestServer,
         targetBytes: Long,
         connections: Int,
-        onProgress: (Float, Long) -> Unit
-    ): Long = coroutineScope {
+        onProgress: (Float, Long, Long, Long) -> Unit
+    ): PhaseSpeedResult = coroutineScope {
         val totalRead = AtomicLong(0L)
         val startTimeNs = System.nanoTime()
         val warmupBytes = AtomicLong(-1L)
         val warmupTimeNs = AtomicLong(-1L)
+        val minLiveBps = AtomicLong(Long.MAX_VALUE)
+        val maxLiveBps = AtomicLong(0L)
 
-        val perConnTarget = (targetBytes / connections).coerceAtLeast(1024L * 1024L)
+        // تقسیم دقیق حجم میان ۱ تا ۳۲ کانکشن واقعی هم‌زمان
+        val perConnTarget = (targetBytes / connections).coerceAtLeast(256L * 1024L)
         val primaryUrl = if (server.id == "cf_global") {
             "https://speed.cloudflare.com/__down?bytes=$perConnTarget"
         } else {
@@ -1243,7 +1248,8 @@ class SpeedTestEngine {
                 delay(200L)
                 val nowNs = System.nanoTime()
                 val read = totalRead.get()
-                if (warmupBytes.get() < 0L && (nowNs - startTimeNs) >= 400_000_000L && read > 0L) {
+                val elapsedTotalNs = nowNs - startTimeNs
+                if (warmupBytes.get() < 0L && elapsedTotalNs >= 400_000_000L && read > 0L) {
                     warmupBytes.set(read)
                     warmupTimeNs.set(nowNs)
                 }
@@ -1254,12 +1260,28 @@ class SpeedTestEngine {
                 val oldest = window.first()
                 val dtSec = ((nowNs - oldest.first) / 1_000_000_000.0).coerceAtLeast(0.15)
                 val liveBps = ((read - oldest.second).coerceAtLeast(0L) / dtSec).toLong()
+
+                // ثبت کمترین و بیشترین سرعت پایدار پس از عبور از ۰.۴ ثانیه گرم‌شدن اولیه
+                if (elapsedTotalNs >= 400_000_000L && liveBps > 0L) {
+                    var curMin = minLiveBps.get()
+                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) {
+                        curMin = minLiveBps.get()
+                    }
+                    var curMax = maxLiveBps.get()
+                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) {
+                        curMax = maxLiveBps.get()
+                    }
+                }
+
+                val reportedMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) liveBps else it }
+                val reportedMax = maxLiveBps.get().coerceAtLeast(liveBps)
                 val frac = (read.toFloat() / targetBytes.toFloat()).coerceIn(0f, 1f)
-                onProgress(frac, liveBps)
+                onProgress(frac, liveBps, reportedMin, reportedMax)
                 if (read >= targetBytes) break
             }
         }
 
+        // اجرای واقعی و هم‌زمان تمام کانکشن‌ها (۱، ۴، ۸، ۱۶ یا ۳۲ سوکت موازی)
         val workers = (0 until connections).map {
             async(Dispatchers.IO) {
                 downloadWorker(primaryUrl, fallbackUrl, perConnTarget, totalRead)
@@ -1276,15 +1298,18 @@ class SpeedTestEngine {
 
         val wB = warmupBytes.get()
         val wT = warmupTimeNs.get()
-        val finalBps = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalRead > wB) {
+        val finalAvg = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalRead > wB) {
             val steadySec = (endNs - wT) / 1_000_000_000.0
             ((finalRead - wB) / steadySec).toLong()
         } else {
             val elapsedSec = ((endNs - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
             (finalRead / elapsedSec).toLong()
         }
-        onProgress(1f, finalBps)
-        finalBps
+
+        val finalMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) finalAvg else minOf(it, finalAvg) }
+        val finalMax = maxLiveBps.get().coerceAtLeast(finalAvg)
+        onProgress(1f, finalAvg, finalMin, finalMax)
+        PhaseSpeedResult(avgBps = finalAvg, minBps = finalMin, maxBps = finalMax)
     }
 
     private fun downloadWorker(
@@ -1309,7 +1334,7 @@ class SpeedTestEngine {
                     useCaches = false
                     requestMethod = "GET"
                     setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "BitRadar/2.2")
+                    setRequestProperty("User-Agent", "BitRadar/2.6")
                 }
                 if (conn.responseCode !in 200..299) {
                     if (activeUrl != fallbackUrl) {
@@ -1344,13 +1369,15 @@ class SpeedTestEngine {
         uploadUrl: String,
         targetBytes: Long,
         connections: Int,
-        onProgress: (Float, Long) -> Unit
-    ): Long = coroutineScope {
+        onProgress: (Float, Long, Long, Long) -> Unit
+    ): PhaseSpeedResult = coroutineScope {
         val totalSent = AtomicLong(0L)
         val startTimeNs = System.nanoTime()
         val warmupBytes = AtomicLong(-1L)
         val warmupTimeNs = AtomicLong(-1L)
-        val perConnTarget = (targetBytes / connections).coerceAtLeast(512L * 1024L)
+        val minLiveBps = AtomicLong(Long.MAX_VALUE)
+        val maxLiveBps = AtomicLong(0L)
+        val perConnTarget = (targetBytes / connections).coerceAtLeast(256L * 1024L)
 
         val monitor = async(Dispatchers.IO) {
             val window = ArrayDeque<Pair<Long, Long>>()
@@ -1359,7 +1386,8 @@ class SpeedTestEngine {
                 delay(200L)
                 val nowNs = System.nanoTime()
                 val sent = totalSent.get()
-                if (warmupBytes.get() < 0L && (nowNs - startTimeNs) >= 400_000_000L && sent > 0L) {
+                val elapsedTotalNs = nowNs - startTimeNs
+                if (warmupBytes.get() < 0L && elapsedTotalNs >= 400_000_000L && sent > 0L) {
                     warmupBytes.set(sent)
                     warmupTimeNs.set(nowNs)
                 }
@@ -1370,8 +1398,22 @@ class SpeedTestEngine {
                 val oldest = window.first()
                 val dtSec = ((nowNs - oldest.first) / 1_000_000_000.0).coerceAtLeast(0.15)
                 val liveBps = ((sent - oldest.second).coerceAtLeast(0L) / dtSec).toLong()
+
+                if (elapsedTotalNs >= 400_000_000L && liveBps > 0L) {
+                    var curMin = minLiveBps.get()
+                    while (liveBps < curMin && !minLiveBps.compareAndSet(curMin, liveBps)) {
+                        curMin = minLiveBps.get()
+                    }
+                    var curMax = maxLiveBps.get()
+                    while (liveBps > curMax && !maxLiveBps.compareAndSet(curMax, liveBps)) {
+                        curMax = maxLiveBps.get()
+                    }
+                }
+
+                val reportedMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) liveBps else it }
+                val reportedMax = maxLiveBps.get().coerceAtLeast(liveBps)
                 val frac = (sent.toFloat() / targetBytes.toFloat()).coerceIn(0f, 1f)
-                onProgress(frac, liveBps)
+                onProgress(frac, liveBps, reportedMin, reportedMax)
                 if (sent >= targetBytes) break
             }
         }
@@ -1392,15 +1434,18 @@ class SpeedTestEngine {
 
         val wB = warmupBytes.get()
         val wT = warmupTimeNs.get()
-        val finalBps = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalSent > wB) {
+        val finalAvg = if (wB > 0L && wT > 0L && (endNs - wT) >= 700_000_000L && finalSent > wB) {
             val steadySec = (endNs - wT) / 1_000_000_000.0
             ((finalSent - wB) / steadySec).toLong()
         } else {
             val elapsedSec = ((endNs - startTimeNs) / 1_000_000_000.0).coerceAtLeast(0.1)
             (finalSent / elapsedSec).toLong()
         }
-        onProgress(1f, finalBps)
-        finalBps
+
+        val finalMin = minLiveBps.get().let { if (it == Long.MAX_VALUE) finalAvg else minOf(it, finalAvg) }
+        val finalMax = maxLiveBps.get().coerceAtLeast(finalAvg)
+        onProgress(1f, finalAvg, finalMin, finalMax)
+        PhaseSpeedResult(avgBps = finalAvg, minBps = finalMin, maxBps = finalMax)
     }
 
     private fun uploadWorker(
@@ -1426,7 +1471,7 @@ class SpeedTestEngine {
                     requestMethod = "POST"
                     setFixedLengthStreamingMode(partBytes)
                     setRequestProperty("Content-Type", "application/octet-stream")
-                    setRequestProperty("User-Agent", "BitRadar/2.2")
+                    setRequestProperty("User-Agent", "BitRadar/2.6")
                 }
                 conn.outputStream.use { os ->
                     var partLeft = partBytes
