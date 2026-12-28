@@ -1,4 +1,4 @@
-// BitRadar v2.5.1 - Pure Kernel Precision (Zero Preview Double-Counting)
+// BitRadar v2.7
 package com.bitradar.app.core
 
 import android.app.usage.NetworkStats
@@ -24,6 +24,7 @@ import com.bitradar.app.data.TrafficBytes
 import com.bitradar.app.data.TrafficDatabase
 import com.bitradar.app.data.WidgetCoreScope
 import java.io.File
+import java.lang.reflect.Method
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -58,7 +59,6 @@ private data class TimeSlotBucket(
 object LiveTrafficBridge {
     private val lock = Any()
 
-    // بافر موقت صرفاً برای دستگاه‌های بدون دسترسی هسته (مانند اندروید ۵)
     private var coreWifiRx: Long = 0L
     private var coreWifiTx: Long = 0L
     private var coreMobRx: Long = 0L
@@ -69,7 +69,6 @@ object LiveTrafficBridge {
     private var manualMobRx: Long = 0L
     private var manualMobTx: Long = 0L
 
-    // آخرین اسنپ‌شات هسته که در دیتابیس ذخیره شده برای محاسبه دقیق ساعت جاری بدون هیچ تخمین اضافه
     private var lastSyncedKernelSnap: KernelCumulativeSnapshot? = null
     private var lastSyncedHourMs: Long = 0L
 
@@ -78,6 +77,10 @@ object LiveTrafficBridge {
 
     private var manualHighWaterWifi: TrafficBytes = TrafficBytes()
     private var manualHighWaterMob: TrafficBytes = TrafficBytes()
+
+    // ضریب کالیبراسیون زنده برای حذف خطای ۳ تا ۶ برابری TrafficStats (در حالت مستقیم و فیلترشکن)
+    @Volatile var liveWifiRxRatio: Double = 1.0
+    @Volatile var liveWifiTxRatio: Double = 1.0
 
     fun addUnflushedPreview(deltas: CombinedTraffic) {
         if (deltas.grandTotal <= 0L) return
@@ -241,6 +244,11 @@ class CoreTrafficEngine(
     private var lastVpnScanTime: Long = 0L
 
     @Volatile private var procNetDevAvailable: Boolean? = null
+    @Volatile private var ifaceReflectChecked: Boolean = false
+    @Volatile private var getRxIfaceMethod: Method? = null
+    @Volatile private var getTxIfaceMethod: Method? = null
+    @Volatile private var activeWifiIfaceName: String? = null
+
     @Volatile private var networkCallbackRegistered: Boolean = false
     @Volatile private var lastNetStateTime: Long = 0L
     @Volatile private var cachedVpnActive: Boolean = false
@@ -441,6 +449,50 @@ class CoreTrafficEngine(
         )
     }
 
+    /**
+     * تلاش برای خواندن مستقیم کارت شبکه فیزیکی wlan0 (مانند نمایشگر سرعت فابریک اندروید)
+     * تا ترافیک مجازی/لوپ‌بک/پروکسی داخلی هرگز باعث نمایش ۳ یا ۶ برابری سرعت نشود.
+     */
+    private fun readDirectWifiIfaceSample(): PhysicalCounterSample? {
+        if (!ifaceReflectChecked) {
+            ifaceReflectChecked = true
+            runCatching {
+                val rxM = TrafficStats::class.java.getMethod("getRxBytes", String::class.java)
+                val txM = TrafficStats::class.java.getMethod("getTxBytes", String::class.java)
+                for (cand in listOf("wlan0", "wlan1")) {
+                    val r = (rxM.invoke(null, cand) as? Long) ?: -1L
+                    val t = (txM.invoke(null, cand) as? Long) ?: -1L
+                    if (r >= 0L && t >= 0L && (r + t) > 0L) {
+                        getRxIfaceMethod = rxM
+                        getTxIfaceMethod = txM
+                        activeWifiIfaceName = cand
+                        break
+                    }
+                }
+            }
+        }
+        val rxM = getRxIfaceMethod ?: return null
+        val txM = getTxIfaceMethod ?: return null
+        val iface = activeWifiIfaceName ?: return null
+        return runCatching {
+            val wRx = (rxM.invoke(null, iface) as? Long) ?: -1L
+            val wTx = (txM.invoke(null, iface) as? Long) ?: -1L
+            if (wRx < 0L || wTx < 0L) return null
+            val mRx = TrafficStats.getMobileRxBytes().coerceAtLeast(0L)
+            val mTx = TrafficStats.getMobileTxBytes().coerceAtLeast(0L)
+            PhysicalCounterSample(
+                valid = true,
+                fromProcNetDev = true,
+                wifiRx = wRx,
+                wifiTx = wTx,
+                mobileRx = mRx,
+                mobileTx = mTx,
+                totalRx = wRx + mRx,
+                totalTx = wTx + mTx
+            )
+        }.getOrNull()
+    }
+
     fun readPhysicalCounterSample(): PhysicalCounterSample {
         if (procNetDevAvailable != false) {
             val proc = readProcNetDev()
@@ -451,6 +503,9 @@ class CoreTrafficEngine(
                 procNetDevAvailable = false
             }
         }
+
+        // اولویت دوم: خواندن مستقیم اینترفیس فیزیکی wlan0 (دقیقاً مشابه سرعت‌سنج فابریک اندروید)
+        readDirectWifiIfaceSample()?.let { return it }
 
         val totalRx = TrafficStats.getTotalRxBytes()
         val totalTx = TrafficStats.getTotalTxBytes()
@@ -532,12 +587,21 @@ class CoreTrafficEngine(
         var dWifiRx = (dTotalRx - dMobRx).coerceAtLeast(0L)
         var dWifiTx = (dTotalTx - dMobTx).coerceAtLeast(0L)
 
-        if (vpnActive) {
-            val rxDiv = displayConfig.autoVpnWifiRxRatio.toDouble().coerceIn(1.0, 4.0)
-            val txDiv = displayConfig.autoVpnWifiTxRatio.toDouble().coerceIn(1.0, 4.0)
-            if (rxDiv > 1.05) dWifiRx = (dWifiRx.toDouble() / rxDiv).toLong()
-            if (txDiv > 1.05) dWifiTx = (dWifiTx.toDouble() / txDiv).toLong()
-        }
+        // کالیبراسیون همیشگی (چه با فیلترشکن چه بدون فیلترشکن) برای حذف تورم ۳ تا ۴ برابری TrafficStats
+        val rxDiv = if (vpnActive) {
+            maxOf(LiveTrafficBridge.liveWifiRxRatio, displayConfig.autoVpnWifiRxRatio.toDouble())
+        } else {
+            LiveTrafficBridge.liveWifiRxRatio
+        }.coerceIn(1.0, 12.0)
+
+        val txDiv = if (vpnActive) {
+            maxOf(LiveTrafficBridge.liveWifiTxRatio, displayConfig.autoVpnWifiTxRatio.toDouble())
+        } else {
+            LiveTrafficBridge.liveWifiTxRatio
+        }.coerceIn(1.0, 100.0)
+
+        if (rxDiv > 1.05) dWifiRx = (dWifiRx.toDouble() / rxDiv).toLong()
+        if (txDiv > 1.05) dWifiTx = (dWifiTx.toDouble() / txDiv).toLong()
 
         return CombinedTraffic(
             wifi = TrafficBytes(dWifiRx, dWifiTx),
@@ -545,18 +609,32 @@ class CoreTrafficEngine(
         )
     }
 
+    /**
+     * کالیبراسیون دقیق و همیشگی سرعت لحظه‌ای TrafficStats در برابر آمار واقعی هسته اندروید
+     */
+    fun calibrateLiveWifiRatios(rawWifiRxSum: Long, rawWifiTxSum: Long, kernelWifiRxDelta: Long, kernelWifiTxDelta: Long, vpnActive: Boolean) {
+        if (kernelWifiRxDelta >= 64L * 1024L && rawWifiRxSum >= 64L * 1024L) {
+            val measuredRx = (rawWifiRxSum.toDouble() / kernelWifiRxDelta.toDouble()).coerceIn(1.0, 12.0)
+            LiveTrafficBridge.liveWifiRxRatio = (LiveTrafficBridge.liveWifiRxRatio * 0.30 + measuredRx * 0.70).coerceIn(1.0, 12.0)
+            if (vpnActive) {
+                displayConfig.autoVpnWifiRxRatio = LiveTrafficBridge.liveWifiRxRatio.toFloat().coerceIn(1.0f, 4.0f)
+            }
+        }
+        if (kernelWifiTxDelta >= 16L * 1024L && rawWifiTxSum >= 32L * 1024L) {
+            val measuredTx = (rawWifiTxSum.toDouble() / kernelWifiTxDelta.toDouble()).coerceIn(1.0, 100.0)
+            LiveTrafficBridge.liveWifiTxRatio = (LiveTrafficBridge.liveWifiTxRatio * 0.30 + measuredTx * 0.70).coerceIn(1.0, 100.0)
+            if (vpnActive) {
+                displayConfig.autoVpnWifiTxRatio = LiveTrafficBridge.liveWifiTxRatio.toFloat().coerceIn(1.0f, 4.0f)
+            }
+        }
+    }
+
     fun updateAutoVpnRxRatio(rawWifiRxSum: Long, kernelWifiRxDelta: Long) {
-        if (kernelWifiRxDelta < 64L * 1024L || rawWifiRxSum < 64L * 1024L) return
-        val measured = (rawWifiRxSum.toDouble() / kernelWifiRxDelta.toDouble()).coerceIn(1.0, 4.0)
-        val old = displayConfig.autoVpnWifiRxRatio.toDouble()
-        displayConfig.autoVpnWifiRxRatio = (old * 0.35 + measured * 0.65).coerceIn(1.0, 4.0).toFloat()
+        calibrateLiveWifiRatios(rawWifiRxSum, 0L, kernelWifiRxDelta, 0L, vpnActive = true)
     }
 
     fun updateAutoVpnTxRatio(rawWifiTxSum: Long, kernelWifiTxDelta: Long) {
-        if (kernelWifiTxDelta < 32L * 1024L || rawWifiTxSum < 32L * 1024L) return
-        val measured = (rawWifiTxSum.toDouble() / kernelWifiTxDelta.toDouble()).coerceIn(1.0, 4.0)
-        val old = displayConfig.autoVpnWifiTxRatio.toDouble()
-        displayConfig.autoVpnWifiTxRatio = (old * 0.35 + measured * 0.65).coerceIn(1.0, 4.0).toFloat()
+        calibrateLiveWifiRatios(0L, rawWifiTxSum, 0L, kernelWifiTxDelta, vpnActive = true)
     }
 
     private fun safeDelta(prev: Long, curr: Long, maxSpike: Long): Long {
@@ -681,11 +759,6 @@ class CoreTrafficEngine(
         return queryCoreUsage(range)
     }
 
-    /**
-     * محاسبه خالص از کارت شبکه فیزیکی هسته اندروید (بدون هیچ تخمین اضافه TrafficStats):
-     * - برای امروز، ۲۴ ساعته، هفتگی و ماهانه: مستقیم از هسته اندروید
-     * - برای ساعت جاری: همگام‌سازی مستقیم تفاضل هسته در دیتابیس ساعتی (صفر امکان دوبارشماری)
-     */
     fun queryCoreUsage(range: TimeRange): CombinedTraffic {
         val now = System.currentTimeMillis()
         val (start, futureEnd) = getTimeWindow(range, now)
@@ -705,14 +778,10 @@ class CoreTrafficEngine(
             return LiveTrafficBridge.stabilizeMonotonic(range, start, confirmed)
         }
 
-        // اندروید ۵ یا حالت بدون دسترسی آمار هسته
         val dbConfirmed = db.queryRange("core_hourly", start, now)
         return LiveTrafficBridge.stabilizeMonotonic(range, start, dbConfirmed)
     }
 
-    /**
-     * محاسبه صددرصد خالص و مستقیم شمارنده دستی از کارت شبکه فیزیکی هسته (بدون اضافه کردن هیچ تخمینی)
-     */
     private fun queryManualSinceResetFromKernel(now: Long): CombinedTraffic? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || !PermissionHelper.hasUsageStatsPermission(context)) {
             return null
