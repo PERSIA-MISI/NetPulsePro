@@ -1,4 +1,4 @@
-// BitRadar v2.6
+// BitRadar v2.7
 package com.bitradar.app.service
 
 import android.app.Notification
@@ -234,7 +234,6 @@ class TrafficMonitorService : Service() {
             PermissionHelper.hasUsageStatsPermission(this)
         val isHybrid = displayConfig.hybridModeActive || action == ACTION_HYBRID_MODE
 
-        // خروج کامل: توقف مطلق سرویس، حذف نمایشگر شناور و پاک کردن اعلان
         if (action == ACTION_STOP) {
             ensureForegroundStarted(buildSilentBackgroundNotification())
             removeFloatingOverlay()
@@ -247,10 +246,6 @@ class TrafficMonitorService : Service() {
 
         val showOverlay = isFloatingOverlayEnabled(this) && canDrawOverlays(this)
 
-        // حالت هیبریدی فوق‌کم‌مصرف (متفاوت از خروج کامل):
-        // ۱- نمایشگر شناور رنگی بالای صفحه را حفظ می‌کند (در صورت روشن بودن)
-        // ۲- تمام بخش‌های اضافی (اعلان سرعت کنار ساعت، ویجت، گراف ۶۰ ثانیه‌ای، همگام‌سازی پس‌زمینه) را فریز می‌کند
-        // ۳- اگر نمایشگر شناور خاموش بود و روی اندروید ۶+ هستیم، سرویس کامل می‌خوابد چون هسته سخت‌افزاری می‌شمارد
         if (isHybrid) {
             isServiceRunning = true
             invalidateRenderCache()
@@ -345,7 +340,6 @@ class TrafficMonitorService : Service() {
             }.getOrDefault(
                 PhysicalCounterSample(false, false, 0L, 0L, 0L, 0L, 0L, 0L)
             )
-            // ساعت یکنواخت دقیق برای جلوگیری از خطای تقسیم زمان و جهش‌های کاذب سرعت (مثل ۱ مگ -> ۶ مگ)
             var prevSampleElapsedMs: Long = SystemClock.elapsedRealtime()
             var smoothedRxBps = 0.0
             var smoothedTxBps = 0.0
@@ -357,8 +351,9 @@ class TrafficMonitorService : Service() {
                 }.getOrNull()
             } else null
 
-            var rawWifiRxSinceFlush = 0L
-            var rawWifiTxSinceFlush = 0L
+            var rawWifiRxForCalib = 0L
+            var rawWifiTxForCalib = 0L
+            var lastCalibMs = System.currentTimeMillis()
             var trafficSinceSyncBytes = 0L
             var lastKernelSyncMs = System.currentTimeMillis()
             var lastWidgetBroadcastMs = 0L
@@ -375,7 +370,6 @@ class TrafficMonitorService : Service() {
                 val uiVisible = isUiObserving
                 val overlayOn = isFloatingOverlayEnabled(this@TrafficMonitorService) && canDrawOverlays(this@TrafficMonitorService)
 
-                // خواب مطلق هنگام خاموشی صفحه (۰٪ مصرف باتری)
                 if (!screenOn) {
                     if (!hasKernelStats && trafficSinceSyncBytes > 0L) {
                         val currS = engine.readPhysicalCounterSample()
@@ -396,22 +390,19 @@ class TrafficMonitorService : Service() {
                     continue
                 }
 
-                // زمان‌بندی فوق‌بهینه باتری:
-                // - در حالت هیبریدی با نمایشگر شناور: ۳ ثانیه هنگام فعالیت و ۸ ثانیه هنگام بیکاری
-                // - در حالت عادی خارج از برنامه: ۲ ثانیه (یا تنظیم کاربر) هنگام فعالیت، و تا ۸ ثانیه هنگام بیکاری
-                // - داخل برنامه (گراف ۶۰ ثانیه‌ای): ۱ ثانیه
+                // زمان‌بندی فوق‌کم‌مصرف باتری (۳ ثانیه فعال، ۱۰ ثانیه بیکار در پس‌زمینه)
                 val configuredSec = displayConfig.refreshInterval.seconds.coerceAtLeast(1)
                 val sleepDurationMs = when {
                     wasScreenOff -> 300L
                     isHybridNow -> when {
                         !overlayOn -> 30_000L
-                        idleZeroStreak >= 2 -> 8000L
+                        idleZeroStreak >= 2 -> 10_000L
                         else -> maxOf(3000L, configuredSec * 1000L)
                     }
                     uiVisible -> 1000L
-                    idleZeroStreak >= 4 -> maxOf(8000L, configuredSec * 1000L)
-                    idleZeroStreak >= 2 -> maxOf(4000L, configuredSec * 1000L)
-                    else -> configuredSec * 1000L
+                    idleZeroStreak >= 3 -> maxOf(10_000L, configuredSec * 1000L)
+                    idleZeroStreak >= 1 -> maxOf(5000L, configuredSec * 1000L)
+                    else -> maxOf(2000L, configuredSec * 1000L)
                 }
 
                 if (sleepDurationMs <= 1000L && !wasScreenOff) {
@@ -429,8 +420,6 @@ class TrafficMonitorService : Service() {
                     val wokeFromScreenOff = wasScreenOff
                     wasScreenOff = false
 
-                    // اگر بیدارباش خیلی زود (کمتر از ۵۰۰ میلی‌ثانیه) اتفاق افتاد، نمونه را بدون محاسبه سرعت تازه کن
-                    // این دقیقاً ریشه باگ جهش ۶ برابری سرعت هنگام بیدارباش‌های لحظه‌ای بود!
                     if (dtMs < 500L && !wokeFromScreenOff) {
                         continue
                     }
@@ -448,20 +437,20 @@ class TrafficMonitorService : Service() {
                             prevSample = currSample
                             prevSampleElapsedMs = currElapsedMs
                         } else {
+                            if (activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
+                                val (rawRx, rawTx) = engine.computeRawWifiRxTxDelta(prevSample, currSample)
+                                rawWifiRxForCalib += rawRx
+                                rawWifiTxForCalib += rawTx
+                            } else {
+                                rawWifiRxForCalib = 0L
+                                rawWifiTxForCalib = 0L
+                            }
+
                             val cleanDeltas = engine.computeCleanLiveDeltas(
                                 prev = prevSample,
                                 curr = currSample,
                                 vpnActive = vpnActive
                             )
-
-                            if (vpnActive && activeNet == NetworkFilter.WIFI && !currSample.fromProcNetDev) {
-                                val (rawRx, rawTx) = engine.computeRawWifiRxTxDelta(prevSample, currSample)
-                                rawWifiRxSinceFlush += rawRx
-                                rawWifiTxSinceFlush += rawTx
-                            } else if (!vpnActive) {
-                                rawWifiRxSinceFlush = 0L
-                                rawWifiTxSinceFlush = 0L
-                            }
                             prevSample = currSample
                             prevSampleElapsedMs = currElapsedMs
 
@@ -484,7 +473,30 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    // در حالت هیبریدی: فقط نمایشگر شناور رنگی (اگر روشن است) با حداقل مصرف به‌روز می‌شود و بقیه بخش‌ها فریز هستند
+                    // کالیبراسیون خودکار سرعت لحظه‌ای (حذف خطای ۳ تا ۴ برابری دانلود و ۲ مگی آپلود)
+                    // فقط زمانی که از TrafficStats عمومی استفاده می‌شود و ترافیک فعال داریم (حداکثر هر ۱۲ ثانیه)
+                    if (hasKernelStats && !currSample.fromProcNetDev && activeNet == NetworkFilter.WIFI &&
+                        (rawWifiRxForCalib + rawWifiTxForCalib >= 512L * 1024L) && (now - lastCalibMs >= 12_000L)
+                    ) {
+                        lastCalibMs = now
+                        val currKernel = engine.readKernelCumulativeSnapshot(now)
+                        if (currKernel != null) {
+                            val oldKernel = prevKernelSnap
+                            if (oldKernel != null && oldKernel.anchorStartMs == currKernel.anchorStartMs) {
+                                val kWRx = (currKernel.wifiRx - oldKernel.wifiRx).coerceAtLeast(0L)
+                                val kWTx = (currKernel.wifiTx - oldKernel.wifiTx).coerceAtLeast(0L)
+                                if (kWRx > 0L || kWTx > 0L) {
+                                    engine.calibrateLiveWifiRatios(rawWifiRxForCalib, rawWifiTxForCalib, kWRx, kWTx, vpnActive)
+                                    rawWifiRxForCalib = 0L
+                                    rawWifiTxForCalib = 0L
+                                    prevKernelSnap = currKernel
+                                }
+                            } else {
+                                prevKernelSnap = currKernel
+                            }
+                        }
+                    }
+
                     if (isHybridNow) {
                         val rawRxBps = if (wokeFromScreenOff) 0L else (deltaRx / elapsedSec).toLong()
                         val rawTxBps = if (wokeFromScreenOff) 0L else (deltaTx / elapsedSec).toLong()
@@ -518,7 +530,7 @@ class TrafficMonitorService : Service() {
                         PermissionHelper.hasNotificationPermission(this@TrafficMonitorService)
                     val widgetsActive = hasActiveWidgets()
                     val alarmActive = prefs.alarmConfig.enabled
-                    val needBackgroundKernelSync = hasKernelStats && (showStatusBarNow || widgetsActive || alarmActive || vpnActive)
+                    val needBackgroundKernelSync = hasKernelStats && (showStatusBarNow || widgetsActive || alarmActive)
 
                     if (needBackgroundKernelSync &&
                         ((trafficSinceSyncBytes >= 512L * 1024L && (now - lastKernelSyncMs >= 300_000L)) || (wokeFromScreenOff && (showStatusBarNow || widgetsActive)))
@@ -537,16 +549,6 @@ class TrafficMonitorService : Service() {
                                 if (kWRx + kWTx + kMRx + kMTx > 0L) {
                                     db.addTrafficDelta(kWRx, kWTx, kMRx, kMTx, now)
                                     LiveTrafficBridge.onKernelFlushed(kWRx + kWTx > 0L, kMRx + kMTx > 0L)
-                                    if (vpnActive && (kWRx + kWTx) > 0L) {
-                                        if (kWRx >= 64L * 1024L && rawWifiRxSinceFlush > 0L) {
-                                            engine.updateAutoVpnRxRatio(rawWifiRxSinceFlush, kWRx)
-                                            rawWifiRxSinceFlush = 0L
-                                        }
-                                        if (kWTx >= 32L * 1024L && rawWifiTxSinceFlush > 0L) {
-                                            engine.updateAutoVpnTxRatio(rawWifiTxSinceFlush, kWTx)
-                                            rawWifiTxSinceFlush = 0L
-                                        }
-                                    }
                                 }
                             }
                             prevKernelSnap = currKernel
@@ -572,7 +574,6 @@ class TrafficMonitorService : Service() {
                         }
                     }
 
-                    // محاسبه دقیق سرعت لحظه‌ای با هموارسازی ملایم (حذف جهش‌های کاذب بافر هسته)
                     val rawRxBps = if (wokeFromScreenOff) 0L else (deltaRx / elapsedSec).toLong()
                     val rawTxBps = if (wokeFromScreenOff) 0L else (deltaTx / elapsedSec).toLong()
 
@@ -649,7 +650,7 @@ class TrafficMonitorService : Service() {
                     }
 
                     if (widgetsActive) {
-                        val widgetMinGapMs = if (rxBucket + txBucket > 0L) 25_000L else 90_000L
+                        val widgetMinGapMs = if (rxBucket + txBucket > 0L) 30_000L else 120_000L
                         if (now - lastWidgetBroadcastMs >= widgetMinGapMs) {
                             lastWidgetBroadcastMs = now
                             prefs.saveWidgetSnapshot(
@@ -668,7 +669,6 @@ class TrafficMonitorService : Service() {
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
-                    // محافظت از حلقه در برابر خطاهای لحظه‌ای سیستم‌عامل
                 }
             }
         }
@@ -839,15 +839,18 @@ class TrafficMonitorService : Service() {
                     tv.background = cachedOverlayBg
                 }
 
-                overlayParams?.let { params ->
-                    val badgeW = tv.width.takeIf { it > 0 } ?: (42f * density).toInt()
-                    val targetX = computeAutoShiftedRightX(wm, baseX, baseY, autoShift, liveIconActive, vpnActive, badgeW)
-                        .coerceIn(0, (screenW - badgeW).coerceAtLeast(0))
-                    val targetY = baseY.coerceIn(0, displayConfig.maxOverlayTopY())
-                    if (forceUpdate || params.x != targetX || params.y != targetY) {
-                        params.x = targetX
-                        params.y = targetY
-                        runCatching { wm.updateViewLayout(tv, params) }
+                // فقط زمانی updateViewLayout صدا زده می‌شود که موقعیت واقعاً تغییر کرده باشد (کاهش بار GPU و باتری)
+                if (forceUpdate) {
+                    overlayParams?.let { params ->
+                        val badgeW = tv.width.takeIf { it > 0 } ?: (42f * density).toInt()
+                        val targetX = computeAutoShiftedRightX(wm, baseX, baseY, autoShift, liveIconActive, vpnActive, badgeW)
+                            .coerceIn(0, (screenW - badgeW).coerceAtLeast(0))
+                        val targetY = baseY.coerceIn(0, displayConfig.maxOverlayTopY())
+                        if (params.x != targetX || params.y != targetY) {
+                            params.x = targetX
+                            params.y = targetY
+                            runCatching { wm.updateViewLayout(tv, params) }
+                        }
                     }
                 }
             }
