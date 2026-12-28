@@ -12,8 +12,8 @@ android {
         applicationId = "com.bitradar.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 15
-        versionName = "2.5"
+        versionCode = 16
+        versionName = "2.6"
         resourceConfigurations += listOf("en", "fa", "ar", "hi", "zh", "fr", "de", "es")
     }
 
