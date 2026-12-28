@@ -11,15 +11,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Verify v2.6 Files Are In Correct Folders
+      - name: Verify v2.7 Files Are In Correct Folders
         run: |
-          grep -q 'versionName = "2.6"' app/build.gradle.kts || (echo "ERROR: app/build.gradle.kts is NOT v2.6!" && exit 1)
-          grep -q 'pingMinMs' app/src/main/java/com/bitradar/app/data/Models.kt || (echo "ERROR: Models.kt is NOT v2.6!" && exit 1)
-          grep -q 'coerceIn(1, 32)' app/src/main/java/com/bitradar/app/core/SpeedTestEngine.kt || (echo "ERROR: SpeedTestEngine.kt is NOT v2.6!" && exit 1)
-          grep -q 'elapsedRealtime' app/src/main/java/com/bitradar/app/service/TrafficMonitorService.kt || (echo "ERROR: TrafficMonitorService.kt is NOT v2.6!" && exit 1)
-          grep -q 'BitRadar v2.6' app/src/main/java/com/bitradar/app/ui/screens/AppsAndSpeedScreens.kt || (echo "ERROR: AppsAndSpeedScreens.kt is NOT v2.6!" && exit 1)
-          grep -q 'BitRadar v2.6' app/src/main/java/com/bitradar/app/MainActivity.kt || (echo "ERROR: MainActivity.kt is NOT v2.6!" && exit 1)
-          echo "All v2.6 files verified in exact folders!"
+          grep -q 'versionName = "2.7"' app/build.gradle.kts || (echo "ERROR: app/build.gradle.kts is NOT v2.7!" && exit 1)
+          grep -q 'BitRadar v2.7' app/src/main/java/com/bitradar/app/core/CoreTrafficEngine.kt || (echo "ERROR: CoreTrafficEngine.kt is NOT v2.7!" && exit 1)
+          grep -q 'BitRadar v2.7' app/src/main/java/com/bitradar/app/service/TrafficMonitorService.kt || (echo "ERROR: TrafficMonitorService.kt is NOT v2.7!" && exit 1)
+          grep -q 'BitRadar v2.7' app/src/main/java/com/bitradar/app/core/SpeedTestEngine.kt || (echo "ERROR: SpeedTestEngine.kt is NOT v2.7!" && exit 1)
+          grep -q 'BitRadar v2.7' app/src/main/java/com/bitradar/app/MainActivity.kt || (echo "ERROR: MainActivity.kt is NOT v2.7!" && exit 1)
+          echo "All v2.7 files verified in exact folders!"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -32,25 +31,67 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Generate Release Signing Key
+      - name: Restore Permanent Release Signing Key
         run: |
-          keytool -genkeypair -v \
-            -keystore bitradar-release.jks \
-            -alias bitradar \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass BitRadar2026Secure \
-            -keypass BitRadar2026Secure \
-            -dname "CN=BitRadar, OU=Mobile, O=BitRadar, L=Tehran, C=IR"
+          base64 -d << 'EOF' > bitradar-release.jks
+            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
+            4u6Lmo6pajGhEqRSUqF3Y5sCAicQ
+          EOF
+          ls -la bitradar-release.jks
 
       - name: Build Lightweight Release APK
         run: |
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BitRadar-v2.6.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BitRadar-v2.7.apk
 
       - name: Upload BitRadar APK
         uses: actions/upload-artifact@v6
         with:
-          name: BitRadar-v2.6-APK
-          path: app/build/outputs/apk/release/BitRadar-v2.6.apk
+          name: BitRadar-v2.7-APK
+          path: app/build/outputs/apk/release/BitRadar-v2.7.apk
